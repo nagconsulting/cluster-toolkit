@@ -1,0 +1,114 @@
+{
+  "module": "community/modules/container/artifact-registry",
+  "kind": "terraform",
+  "required_apis": [
+    "artifactregistry.googleapis.com",
+    "cloudbuild.googleapis.com",
+    "secretmanager.googleapis.com"
+  ],
+  "gcloud_enable_command": "gcloud services enable artifactregistry.googleapis.com cloudbuild.googleapis.com secretmanager.googleapis.com",
+  "snippet": "- id: artifact_registry\n  source: community/modules/container/artifact-registry",
+  "auto_injected_inputs": [
+    {
+      "inputs": [
+        "deployment_name",
+        "labels",
+        "project_id",
+        "region"
+      ],
+      "source": "from top-level vars"
+    }
+  ],
+  "optional_inputs": [
+    {
+      "name": "format",
+      "type": "string",
+      "default": "\"DOCKER\"",
+      "description": "Artifact Registry format (e.g., DOCKER)."
+    },
+    {
+      "name": "repo_mirror_url",
+      "type": "string",
+      "description": "For REMOTE_REPOSITORY, URL for a custom or common mirror."
+    },
+    {
+      "name": "repo_mode",
+      "type": "string",
+      "default": "\"STANDARD_REPOSITORY\"",
+      "description": "Artifact Registry mode (STANDARD_REPOSITORY, REMOTE_REPOSITORY, etc.).",
+      "validations": [
+        "repo_mode must be one of STANDARD_REPOSITORY, REMOTE_REPOSITORY, or VIRTUAL_REPOSITORY."
+      ],
+      "constraints": {
+        "pattern": "^(STANDARD_REPOSITORY|REMOTE_REPOSITORY|VIRTUAL_REPOSITORY)$",
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "repo_password",
+      "type": "string",
+      "description": "Optional password/API key. If null, one will be randomly generated."
+    },
+    {
+      "name": "repo_public_repository",
+      "type": "string",
+      "description": "For REMOTE_REPOSITORY, name of a known public repo as per the Terraform module (e.g., DOCKER_HUB) or null for custom repo."
+    },
+    {
+      "name": "repo_username",
+      "type": "string",
+      "description": "Username for external repository."
+    },
+    {
+      "name": "repository_base",
+      "type": "string",
+      "description": "For APT/YUM public repos, repository_base (e.g., 'DEBIAN', 'UBUNTU')."
+    },
+    {
+      "name": "repository_kms_key_name",
+      "type": "string",
+      "description": "The full resource name of a Cloud KMS CryptoKey used to encrypt the Artifact Registry repository contents (CMEK). The Artifact Registry service agent must hold roles/cloudkms.cryptoKeyEncrypterDecrypter on the key before repository creation, and the key location must match the repository location. Encryption mode is fixed at creation. This is distinct from user_managed_replication[].kms_key_name, which encrypts only the Secret Manager secret created for remote-repository credentials."
+    },
+    {
+      "name": "repository_name",
+      "type": "string",
+      "description": "The repository name (ID) for the Artifact Registry repository. If null, a default value will be created using the deployment_name and a random suffix.",
+      "validations": [
+        "The repository_name must be between 2 and 63 characters, start with a lowercase letter, end with a lowercase letter or number, and contain only lowercase letters, numbers, and hyphens."
+      ],
+      "constraints": {
+        "pattern": "^[a-z][-a-z0-9]{0,61}[a-z0-9]$",
+        "allow_null": true,
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "repository_path",
+      "type": "string",
+      "description": "For APT/YUM public repos, repository_path (e.g., 'debian/dists/buster')."
+    },
+    {
+      "name": "use_upstream_credentials",
+      "type": "bool",
+      "default": "false",
+      "description": "Configure Service Account to use upstream credentials for REMOTE_REPOSITORY: If true, a username/password is used for the REMOTE_REPOSITORY mirror. If false (or if repo_password == null), no password is created at all. Note: Blueprint credentials will be stored in Secrets Manager."
+    },
+    {
+      "name": "user_managed_replication",
+      "type": "list(object({location=string, kms_key_name=optional(string)}))",
+      "default": "[]",
+      "description": "(Optional) A list of objects to enable user-managed replication. Each object can have: location = string kms_key_name = optional(string) If empty, auto replication is used."
+    }
+  ],
+  "outputs": [
+    "registry_url",
+    "repo_url",
+    "repository_id",
+    "repository_name",
+    "repository_resource_name"
+  ]
+}

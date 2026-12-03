@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 {% endcomment %}
 
-  # Remote desktops, published by the project's desktop gateway. The load
+  # Remote desktops, published by the project's IAP gateway. The load
   # balancer and its health checks reach each broker from Google's front ends.
   - id: desktop_firewall
     source: modules/network/firewall-rules
@@ -23,7 +23,7 @@ limitations under the License.
     settings:
       ingress_rules:
 {% for target in targets %}      - name: {{ cluster.cloud_id }}-{{ target }}-desktop-lb
-        description: Admit the remote desktop gateway to the desktop broker
+        description: Admit the IAP gateway to the desktop broker
         # Google's load balancer and health check ranges.
         source_ranges:
         - 130.211.0.0/22

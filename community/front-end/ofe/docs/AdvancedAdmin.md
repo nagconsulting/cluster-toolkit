@@ -108,7 +108,7 @@ Console.
    - Create Service Accounts
    - Delete Service Accounts
    - Project IAM Admin
-   - Certificate Manager Editor and IAP Policy Admin (remote desktop gateways)
+   - Certificate Manager Editor and IAP Policy Admin (IAP gateways)
 
 1. Click *Done* button.
 

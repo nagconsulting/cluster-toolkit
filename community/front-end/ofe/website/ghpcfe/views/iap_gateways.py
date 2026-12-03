@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Views for the remote desktop gateways"""
+"""Views for the IAP gateways"""
 
 import logging
 
@@ -26,9 +26,9 @@ from django.views import generic
 from django.views.generic.edit import CreateView, DeleteView
 
 from ..cluster_manager import cloud_info
-from ..cluster_manager.desktop_gateway import DesktopGatewayInfo, get_log_file
-from ..forms import DesktopGatewayForm
-from ..models import Credential, DesktopGateway
+from ..cluster_manager.iap_gateway import IAPGatewayInfo, get_log_file
+from ..forms import IAPGatewayForm
+from ..models import Credential, IAPGateway
 from ..permissions import SuperUserRequiredMixin
 from .asyncview import BackendAsyncView
 from .view_utils import LocalFile, StreamingFileView
@@ -39,43 +39,48 @@ logger = logging.getLogger(__name__)
 _BUSY = ("c", "u", "t")
 
 
-class DesktopGatewayListView(SuperUserRequiredMixin, generic.ListView):
-    """Each project's gateway, the DNS records it needs and its desktops"""
+class IAPGatewayListView(SuperUserRequiredMixin, generic.ListView):
+    """Each project's gateway, the DNS records it needs and its routes.
+    ?check=<id> also looks the gateway's records up in public DNS."""
 
-    model = DesktopGateway
-    template_name = "desktop_gateway/list.html"
+    model = IAPGateway
+    template_name = "iap_gateway/list.html"
 
     def get_queryset(self):
-        return DesktopGateway.objects.order_by("id")
+        return IAPGateway.objects.order_by("id")
 
     def get_context_data(self, *args, **kwargs):
         context = super().get_context_data(*args, **kwargs)
+        checked = self.request.GET.get("check")
         gateways = []
         for gateway in context["object_list"]:
-            info = DesktopGatewayInfo(gateway)
+            info = IAPGatewayInfo(gateway)
             deployed = gateway.status in ("r", "u")
+            dns_checked = deployed and checked == str(gateway.id)
             gateways.append({
                 "gateway": gateway,
                 "routes": info.routes() if gateway.status != "d" else [],
                 "certificate": info.certificate_state() if deployed else None,
+                "records": info.dns_status() if dns_checked else gateway.dns_records(),
+                "dns_checked": dns_checked,
             })
         context["gateways"] = gateways
         context["loading"] = any(
             gateway.status in _BUSY for gateway in context["object_list"]
         )
-        context["navtab"] = "desktop-gateway"
+        context["navtab"] = "iap-gateway"
         return context
 
 
-class DesktopGatewayLogView(SuperUserRequiredMixin, StreamingFileView):
+class IAPGatewayLogView(SuperUserRequiredMixin, StreamingFileView):
     """The gateway's gcluster.log"""
 
     def get_file_info(self):
-        gateway = get_object_or_404(DesktopGateway, pk=self.kwargs["pk"])
+        gateway = get_object_or_404(IAPGateway, pk=self.kwargs["pk"])
         return LocalFile(get_log_file(gateway))
 
 
-class DesktopGatewayCreateView1(SuperUserRequiredMixin, generic.ListView):
+class IAPGatewayCreateView1(SuperUserRequiredMixin, generic.ListView):
     """First step of adding a gateway: choose the credential (and so the
     project) it is deployed with"""
 
@@ -84,24 +89,24 @@ class DesktopGatewayCreateView1(SuperUserRequiredMixin, generic.ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["navtab"] = "desktop-gateway"
+        context["navtab"] = "iap-gateway"
         return context
 
     def post(self, request):
         return HttpResponseRedirect(
             reverse(
-                "desktop-gateway-create2",
+                "iap-gateway-create2",
                 kwargs={"credential": request.POST["credential"]},
             )
         )
 
 
-class DesktopGatewayCreateView2(SuperUserRequiredMixin, CreateView):
+class IAPGatewayCreateView2(SuperUserRequiredMixin, CreateView):
     """Second step: the domain and a reserved address in the credential's
     project; saving deploys the gateway"""
 
-    form_class = DesktopGatewayForm
-    template_name = "desktop_gateway/create_form.html"
+    form_class = IAPGatewayForm
+    template_name = "iap_gateway/create_form.html"
 
     def get_initial(self):
         try:
@@ -135,20 +140,20 @@ class DesktopGatewayCreateView2(SuperUserRequiredMixin, CreateView):
         self.object.cloud_region = "global"
         self.object.save()
         return HttpResponseRedirect(
-            reverse("backend-desktop-gateway-deploy", kwargs={"pk": self.object.pk})
+            reverse("backend-iap-gateway-deploy", kwargs={"pk": self.object.pk})
         )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["navtab"] = "desktop-gateway"
+        context["navtab"] = "iap-gateway"
         return context
 
 
-class DesktopGatewayDeleteView(SuperUserRequiredMixin, DeleteView):
+class IAPGatewayDeleteView(SuperUserRequiredMixin, DeleteView):
     """Delete the record of a gateway that has nothing in the cloud"""
 
-    model = DesktopGateway
-    template_name = "desktop_gateway/check_delete.html"
+    model = IAPGateway
+    template_name = "iap_gateway/check_delete.html"
 
     def form_valid(self, form):
         if self.object.status not in ("n", "d"):
@@ -156,38 +161,38 @@ class DesktopGatewayDeleteView(SuperUserRequiredMixin, DeleteView):
                 self.request,
                 "Cannot delete - destroy the gateway first.",
             )
-            return HttpResponseRedirect(reverse("desktop-gateways"))
+            return HttpResponseRedirect(reverse("iap-gateways"))
         messages.success(self.request, f"{self.object} deleted.")
         return super().form_valid(form)
 
     def get_success_url(self):
-        return reverse("desktop-gateways")
+        return reverse("iap-gateways")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["navtab"] = "desktop-gateway"
+        context["navtab"] = "iap-gateway"
         return context
 
 
-class DesktopGatewayDestroyView(SuperUserRequiredMixin, generic.DetailView):
+class IAPGatewayDestroyView(SuperUserRequiredMixin, generic.DetailView):
     """Confirm destroying a gateway"""
 
-    model = DesktopGateway
-    template_name = "desktop_gateway/check_destroy.html"
+    model = IAPGateway
+    template_name = "iap_gateway/check_destroy.html"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["routes"] = DesktopGatewayInfo(self.object).routes()
-        context["navtab"] = "desktop-gateway"
+        context["routes"] = IAPGatewayInfo(self.object).routes()
+        context["navtab"] = "iap-gateway"
         return context
 
 
-class BackendDeployDesktopGateway(BackendAsyncView):
-    """Create the certificate and route any existing desktops"""
+class BackendDeployIAPGateway(BackendAsyncView):
+    """Create the certificate and route any existing apps"""
 
     @sync_to_async
     def get_orm(self, gateway_id):
-        gateway = DesktopGateway.objects.get(pk=gateway_id)
+        gateway = IAPGateway.objects.get(pk=gateway_id)
         if gateway.status in _BUSY + ("d",):
             messages.add_message(
                 self.request,
@@ -200,7 +205,7 @@ class BackendDeployDesktopGateway(BackendAsyncView):
         return (gateway,)
 
     def cmd(self, unused_task_id, unused_token, gateway):
-        DesktopGatewayInfo(gateway).deploy()
+        IAPGatewayInfo(gateway).deploy()
 
     async def get(self, request, pk):
         """this will invoke the background tasks and return immediately"""
@@ -211,16 +216,16 @@ class BackendDeployDesktopGateway(BackendAsyncView):
 
         args = await self.get_orm(pk)
         if args:
-            await self.create_task("Deploy desktop gateway", *args)
-        return HttpResponseRedirect(reverse("desktop-gateways"))
+            await self.create_task("Deploy IAP gateway", *args)
+        return HttpResponseRedirect(reverse("iap-gateways"))
 
 
-class BackendDestroyDesktopGateway(BackendAsyncView):
-    """Remove the load balancer and certificate, once no desktop needs them"""
+class BackendDestroyIAPGateway(BackendAsyncView):
+    """Remove the load balancer and certificate, once no app is routed"""
 
     @sync_to_async
     def get_orm(self, gateway_id):
-        gateway = DesktopGateway.objects.get(pk=gateway_id)
+        gateway = IAPGateway.objects.get(pk=gateway_id)
         if gateway.status in _BUSY + ("d",):
             messages.add_message(
                 self.request,
@@ -228,12 +233,12 @@ class BackendDestroyDesktopGateway(BackendAsyncView):
                 f"Cannot destroy - the gateway is {gateway.get_status_display().lower()}.",
             )
             return None
-        if DesktopGatewayInfo(gateway).routes():
+        if IAPGatewayInfo(gateway).routes():
             messages.add_message(
                 self.request,
                 messages.ERROR,
-                "Cannot destroy - clusters in this project still serve "
-                "desktops through it.",
+                "Cannot destroy - apps in this project are still "
+                "published through it.",
             )
             return None
         gateway.status = "t"
@@ -241,7 +246,7 @@ class BackendDestroyDesktopGateway(BackendAsyncView):
         return (gateway,)
 
     def cmd(self, unused_task_id, unused_token, gateway):
-        DesktopGatewayInfo(gateway).destroy()
+        IAPGatewayInfo(gateway).destroy()
 
     async def post(self, request, pk):
         """this will invoke the background tasks and return immediately"""
@@ -252,5 +257,5 @@ class BackendDestroyDesktopGateway(BackendAsyncView):
 
         args = await self.get_orm(pk)
         if args:
-            await self.create_task("Destroy desktop gateway", *args)
-        return HttpResponseRedirect(reverse("desktop-gateways"))
+            await self.create_task("Destroy IAP gateway", *args)
+        return HttpResponseRedirect(reverse("iap-gateways"))

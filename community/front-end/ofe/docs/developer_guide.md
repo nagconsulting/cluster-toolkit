@@ -194,7 +194,7 @@ log files, but **not** the Terraform state: each directory is configured with a
 GCS backend, so state lives in the state bucket under a prefix made of the
 database's namespace and the directory name
 (`\<namespace>/clusters/cluster_\<id>`, `\<namespace>/vpcs/vpc_\<id>`, and so
-on for `fs`, `images` and `desktop_gateways`), built by
+on for `fs`, `images` and `iap_gateways`), built by
 `cluster_manager.utils.terraform_state_prefix`. The namespace is created with
 the TKFE database (model `StateNamespace`; `python manage.py tfstate_namespace`
 prints it), so a rebuilt server never writes over an earlier database's state.
@@ -271,7 +271,7 @@ comma-separated class names after the -X flag. The result is shown below:
 
 Note that the *CloudResource* model is at the base of all cloud resources
 including network components, storage components, compute instance
-(representing a single VM), clusters, and desktop gateways.
+(representing a single VM), clusters, and IAP gateways.
 
 #### Code Layout
 

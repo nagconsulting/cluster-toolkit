@@ -12,16 +12,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The remote desktop gateway: one HTTPS load balancer behind Identity-Aware
-Proxy per project, routing <cloud_id>-<target>.<domain> to each cluster's
-desktop backend services.
+"""The IAP gateway: one HTTPS load balancer behind Identity-Aware Proxy per
+project, routing <name>.<domain> to the backend services of the project's
+web apps.
 
 The gateway is a Cluster Toolkit deployment with two groups, each deployed
 with `gcluster deploy --only`. "certificate" holds the wildcard certificate
 and is created once. "lb" holds the load balancer, whose URL map is rendered
-from the database on every sync, so the routes never drift from the clusters
-OFE knows about. A URL map needs a backend service, so the lb group is
-destroyed while no cluster has a desktop.
+from ROUTE_SOURCES on every sync, so the routes never drift from what OFE
+knows about. A URL map needs a backend service, so the lb group is destroyed
+while no app has a route.
+
+Publishing another app: create its backend service with
+community/modules/network/iap-backend-service in the app's own blueprint
+(the app verifies IAP's signed header, as the desktop broker does), add a
+route source below, and call sync_project() after the app is deployed and
+before it is destroyed (as clusterinfo does for desktops).
 """
 
 import fcntl
@@ -29,19 +35,76 @@ import json
 import logging
 import subprocess
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from django.template import engines as template_engines
+from django.urls import reverse
 
 from website.settings import SITE_NAME
 from . import cloud_info
 from . import utils
-from ..models import Cluster
+from ..models import Cluster, IAPGateway
 
 logger = logging.getLogger(__name__)
 
+
+
+@dataclass(frozen=True)
+class Route:
+    """One app the gateway publishes, at https://<name>.<domain><path>."""
+
+    name: str             # hostname label under the gateway's domain
+    backend_service: str  # its iap-backend-service's name, in the project
+    title: str            # what the gateways page calls it
+    resource: object      # the record it belongs to: sync's exclude
+    link: str             # that record's page in OFE
+    path: str = "/"
+
+
 # A desktop is routable while its cluster's backend services exist.
 _DEPLOYED_CLUSTER_STATES = ("i", "r", "re", "s")
+
+
+def cluster_desktop_routes(project_id):
+    """Remote desktops of the project's clusters (cluster Remote Desktops)."""
+    titles = {"login": "Login node desktop", "viz": "Visualization desktop"}
+    clusters = Cluster.objects.filter(
+        cloud_state="m", status__in=_DEPLOYED_CLUSTER_STATES
+    ).order_by("id")
+    for cluster in clusters:
+        if cluster.project_id != project_id:
+            continue
+        for target in cluster.desktop_targets():
+            yield Route(
+                name=cluster.desktop_name(target),
+                backend_service=cluster.desktop_backend_name(target),
+                title=f"{titles[target]}: {cluster.name}",
+                resource=cluster,
+                link=reverse("cluster-detail", kwargs={"pk": cluster.pk}),
+                path="/vnc.html",
+            )
+
+
+# Each app's routes in a project: a function (project_id) -> iterable of
+# Route. Hostnames must be unique across sources.
+ROUTE_SOURCES = (cluster_desktop_routes,)
+
+
+def sync_project(project_id, exclude=None):
+    """Bring the project's gateway, if it has one, in line with its apps.
+
+    Call after an app's routes change, and with exclude=<its record> before
+    destroying its backend services: a URL map that still names a backend
+    service stops it from being deleted. Returns False if there is no ready
+    gateway (the app is then reachable only some other way).
+    """
+    gateway = IAPGateway.for_project(project_id)
+    if gateway is None:
+        return False
+    IAPGatewayInfo(gateway).sync(exclude=exclude)
+    return True
+
 
 def get_log_file(gateway) -> Path:
     """The gateway's gcluster.log, shown on the gateways page."""
@@ -49,26 +112,21 @@ def get_log_file(gateway) -> Path:
 
 
 def _base_dir(gateway) -> Path:
-    return utils.load_config()["baseDir"] / "desktop_gateways" / f"gateway_{gateway.id}"
+    return utils.load_config()["baseDir"] / "iap_gateways" / f"gateway_{gateway.id}"
 
 
-class DesktopGatewayInfo:
-    """Deploys, updates and destroys one DesktopGateway."""
+class IAPGatewayInfo:
+    """Deploys, updates and destroys one IAPGateway."""
 
     def __init__(self, gateway):
         self.gateway = gateway
         self.gateway_dir = _base_dir(gateway)
-        self.deployment_name = f"ofe-desktops-{gateway.id}"
-
-    @classmethod
-    def for_cluster(cls, cluster):
-        gateway = cluster.desktop_gateway()
-        return cls(gateway) if gateway else None
+        self.deployment_name = f"ofe-iap-{gateway.id}"
 
     # ------------------------------------------------------------ lifecycle
 
     def deploy(self):
-        """Create the certificate, then route any existing desktops."""
+        """Create the certificate, then route any existing apps."""
         self._set_status("c")
         try:
             with self._locked():
@@ -84,12 +142,10 @@ class DesktopGatewayInfo:
     def sync(self, exclude=None):
         """Bring the load balancer's routes in line with the database.
 
-        Pass exclude when a cluster is about to be destroyed: its routes must
-        go first, because a URL map that still names a backend service stops
-        that backend service from being deleted.
+        exclude: a record whose routes to leave out (see sync_project).
         """
         if self.gateway.status not in ("r", "u"):
-            logger.info("Desktop gateway %s is not ready; not syncing", self.gateway)
+            logger.info("IAP gateway %s is not ready; not syncing", self.gateway)
             return
         self._set_status("u")
         try:
@@ -113,8 +169,8 @@ class DesktopGatewayInfo:
         """Remove the load balancer and the certificate."""
         if self.routes(exclude=None):
             raise RuntimeError(
-                "Disable or destroy every cluster desktop in this project "
-                "before destroying its desktop gateway."
+                "Remove every app routed through this IAP gateway (listed on "
+                "its page) before destroying it."
             )
         self._set_status("t")
         try:
@@ -136,31 +192,48 @@ class DesktopGatewayInfo:
     # ------------------------------------------------------------ queries
 
     def routes(self, exclude=None):
-        """[{host, url, backend_service, cluster, target}] for every desktop
-        the gateway serves."""
+        """[{host, url, backend_service, title, link}] for every route the
+        gateway serves, from ROUTE_SOURCES."""
         project_id = self.gateway.project_id
         routes = []
-        clusters = Cluster.objects.filter(
-            cloud_state="m", status__in=_DEPLOYED_CLUSTER_STATES
-        ).order_by("id")
-        for cluster in clusters:
-            if cluster == exclude or cluster.project_id != project_id:
-                continue
-            for target in cluster.desktop_targets():
-                host = self.gateway.hostname(cluster, target)
-                routes.append(
-                    {
-                        "host": host,
-                        "url": f"https://{host}/vnc.html",
-                        "backend_service": (
-                            f"projects/{project_id}/global/backendServices/"
-                            f"{cluster.desktop_backend_name(target)}"
-                        ),
-                        "cluster": cluster,
-                        "target": target,
-                    }
-                )
+        for source in ROUTE_SOURCES:
+            for route in source(project_id):
+                if exclude is not None and route.resource == exclude:
+                    continue
+                host = self.gateway.hostname(route.name)
+                routes.append({
+                    "host": host,
+                    "url": f"https://{host}{route.path}",
+                    "backend_service": (
+                        f"projects/{project_id}/global/backendServices/"
+                        f"{route.backend_service}"
+                    ),
+                    "title": route.title,
+                    "link": route.link,
+                })
         return routes
+
+    def dns_status(self):
+        """The records the gateway needs, each with what public DNS answers
+        for it now: state "ok", "outdated", "missing" or "unknown", and the
+        values "found"."""
+
+        def check(record):
+            # Any name under the wildcard will do.
+            name = record["name"].rstrip(".").replace("*", "ofe-check", 1)
+            expected = record["data"].rstrip(".").lower()
+            try:
+                found = cloud_info.get_public_dns_records(name, record["type"])
+            except Exception:  # pylint: disable=broad-except
+                logger.warning("Could not look up %s", name, exc_info=True)
+                return {**record, "state": "unknown", "found": []}
+            if expected in found:
+                state = "ok"
+            else:
+                state = "outdated" if found else "missing"
+            return {**record, "state": state, "found": found}
+
+        return [check(record) for record in self.gateway.dns_records()]
 
     def certificate_state(self):
         """The certificate's state (ACTIVE, PROVISIONING, FAILED), None
@@ -191,7 +264,7 @@ class DesktopGatewayInfo:
         credentials.chmod(0o600)
 
         template = template_engines["django"].get_template(
-            "blueprint/desktop_gateway.yaml.j2"
+            "blueprint/iap_gateway.yaml.j2"
         )
         blueprint = template.render(
             {
@@ -200,7 +273,7 @@ class DesktopGatewayInfo:
                 "site_name": SITE_NAME,
                 "state_bucket": utils.get_terraform_state_bucket(),
                 "state_prefix": utils.terraform_state_prefix(
-                    "desktop_gateway", self.gateway.id
+                    "iap_gateway", self.gateway.id
                 ),
                 "gateway": self.gateway,
                 "routes": self.routes(exclude),
@@ -233,7 +306,7 @@ class DesktopGatewayInfo:
             {"GOOGLE_APPLICATION_CREDENTIALS": str(self._credentials_file())},
         )
         # The wildcard is the only domain, so there is one record.
-        [record] = state["outputs"]["dns_records_desktop_certificate"]["value"]
+        [record] = state["outputs"]["dns_records_gateway_certificate"]["value"]
         self.gateway.certificate_dns_record = json.dumps(record)
         self.gateway.save(update_fields=["certificate_dns_record"])
 

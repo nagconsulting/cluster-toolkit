@@ -17,24 +17,25 @@
 {% extends "base_generic.html" %}
 
 {% block content %}
-  <h2>Destroy desktop gateway</h2>
+  <h2>Destroy IAP gateway</h2>
 
-  <form method="post" action="{% url 'backend-desktop-gateway-destroy' desktopgateway.id %}">
+  <form method="post" action="{% url 'backend-iap-gateway-destroy' iapgateway.id %}">
     {% csrf_token %}
 
     <br/>
 
     {% if routes %}
-    <div class="alert alert-warning">Clusters in project <strong>{{ desktopgateway.project_id }}</strong>
-      still serve desktops through this gateway. Turn their desktops off, or destroy them, first:
+    <div class="alert alert-warning">Apps in project <strong>{{ iapgateway.project_id }}</strong>
+      are still published through this gateway. Remove them (for a cluster desktop, turn it off or
+      destroy the cluster) first:
       <ul>
-      {% for route in routes %}<li>{{ route.cluster.name }} ({{ route.target }})</li>{% endfor %}
+      {% for route in routes %}<li><a href="{{ route.link }}">{{ route.title }}</a></li>{% endfor %}
       </ul>
     </div>
-    <a href="{% url 'desktop-gateways' %}" class="btn btn-outline-secondary">Back</a>
+    <a href="{% url 'iap-gateways' %}" class="btn btn-outline-secondary">Back</a>
     {% else %}
-    <div class="alert alert-danger">You are going to destroy the desktop gateway for
-      <strong>{{ desktopgateway.domain }}</strong> in project <strong>{{ desktopgateway.project_id }}</strong>:
+    <div class="alert alert-danger">You are going to destroy the IAP gateway for
+      <strong>{{ iapgateway.domain }}</strong> in project <strong>{{ iapgateway.project_id }}</strong>:
       its load balancer and its certificate. Adding a gateway again issues a new certificate, whose
       DNS record will differ. The reserved address and DNS records are yours, and are kept.
     </div>
@@ -42,7 +43,7 @@
     <hr>
     <p>Are you sure you want to continue?</p>
     <input type="submit" value="Confirm" class="btn btn-danger">
-    <a href="{% url 'desktop-gateways' %}" class="btn btn-outline-secondary">Cancel</a>
+    <a href="{% url 'iap-gateways' %}" class="btn btn-outline-secondary">Cancel</a>
     {% endif %}
   </form>
 

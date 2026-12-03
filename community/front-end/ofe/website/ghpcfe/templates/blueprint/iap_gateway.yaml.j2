@@ -34,7 +34,7 @@ deployment_groups:
       bucket: {{ state_bucket }}
       prefix: {{ state_prefix }}/certificate
   modules:
-  - id: desktop_certificate
+  - id: gateway_certificate
     source: community/modules/network/managed-certificate
     outputs:
     - dns_records
@@ -43,7 +43,7 @@ deployment_groups:
       domains:
       - "*.{{ gateway.domain }}"
 
-# Applied whenever the desktop routes change, and destroyed while there are
+# Applied whenever the routes change, and destroyed while there are
 # none: a URL map needs at least one backend service.
 - group: lb
   terraform_backend:
@@ -52,12 +52,12 @@ deployment_groups:
       bucket: {{ state_bucket }}
       prefix: {{ state_prefix }}/lb
   modules:
-  - id: desktop_lb
+  - id: gateway_lb
     source: community/modules/network/ext-app-lb
     settings:
       name: {{ deployment_name }}
       address: {{ gateway.address }}
-      # managed-certificate's certificate_map. Not $(desktop_certificate...):
+      # managed-certificate's certificate_map. Not $(gateway_certificate...):
       # `gcluster create -w` clears the outputs one group passes the next, so
       # `deploy --only lb` could not read it.
       certificate_map: projects/{{ project_id }}/locations/global/certificateMaps/{{ deployment_name }}

@@ -11,12 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The remote desktop gateway: its two gcluster groups are deployed and
+"""The IAP gateway: its two gcluster groups are deployed and
 destroyed in the right order, and its views follow the front end's access
 conventions.
 
 Like test_post_apply_state.py, these tests import no Django:
-desktop_gateway.py is loaded by path with its Django-dependent imports stubbed.
+iap_gateway.py is loaded by path with its Django-dependent imports stubbed.
 """
 
 import ast
@@ -34,7 +34,7 @@ OFE_DIR = Path(__file__).resolve().parents[3]
 GHPCFE = OFE_DIR / "website" / "ghpcfe"
 CLUSTER_MANAGER = GHPCFE / "cluster_manager"
 
-DEPLOYMENT = "ofe-desktops-3"
+DEPLOYMENT = "ofe-iap-3"
 CERT_RECORD = {"name": "_acme-challenge.d.example.com.", "type": "CNAME",
                "data": "abc.authorize.certificatemanager.goog."}
 
@@ -52,7 +52,7 @@ def _package(name):
     return package
 
 
-def _load_desktop_gateway(utils, engines):
+def _load_iap_gateway(utils, engines):
     manager = _package("ofe_stub.cluster_manager")
     manager.utils = utils
     manager.cloud_info = mock.MagicMock()
@@ -61,16 +61,18 @@ def _load_desktop_gateway(utils, engines):
         "ofe_stub.cluster_manager": manager,
         "ofe_stub.cluster_manager.utils": utils,
         "ofe_stub.cluster_manager.cloud_info": manager.cloud_info,
-        "ofe_stub.models": _module("ofe_stub.models", Cluster=mock.MagicMock()),
+        "ofe_stub.models": _module("ofe_stub.models", Cluster=mock.MagicMock(),
+                                   IAPGateway=mock.MagicMock()),
         "django": _package("django"),
         "django.template": _module("django.template", engines=engines),
+        "django.urls": _module("django.urls", reverse=mock.MagicMock()),
         "website": _package("website"),
         "website.settings": _module("website.settings", SITE_NAME="test-site"),
     }
     with mock.patch.dict(sys.modules, stubs):
         spec = importlib.util.spec_from_file_location(
-            "ofe_stub.cluster_manager.desktop_gateway",
-            CLUSTER_MANAGER / "desktop_gateway.py",
+            "ofe_stub.cluster_manager.iap_gateway",
+            CLUSTER_MANAGER / "iap_gateway.py",
         )
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
@@ -79,7 +81,7 @@ def _load_desktop_gateway(utils, engines):
 
 
 class _Gateway:
-    """Stands in for a DesktopGateway row; records which fields were saved."""
+    """Stands in for an IAPGateway row; records which fields were saved."""
 
     def __init__(self, **fields):
         self.id = 3
@@ -101,6 +103,13 @@ class _Gateway:
         if "status" in (update_fields or ()):
             self.statuses.append(self.status)
 
+    def hostname(self, name):
+        return f"{name}.{self.domain}"
+
+    def dns_records(self):
+        return [{"name": f"*.{self.domain}.", "type": "A", "data": self.address},
+                CERT_RECORD]
+
 
 class LifecycleTests(unittest.TestCase):
 
@@ -112,24 +121,24 @@ class LifecycleTests(unittest.TestCase):
         self.utils.load_config.return_value = {"baseDir": Path(self.tmp.name)}
         self.utils.get_terraform_state_bucket.return_value = "state-bucket"
         self.utils.terraform_state_prefix.return_value = (
-            "ns/desktop_gateways/gateway_3"
+            "ns/iap_gateways/gateway_3"
         )
         self.utils.get_terraform_state.return_value = {
             "outputs": {
-                "dns_records_desktop_certificate": {"value": [CERT_RECORD]}
+                "dns_records_gateway_certificate": {"value": [CERT_RECORD]}
             }
         }
         self.engines = mock.MagicMock()
         self.engines["django"].get_template.return_value.render.return_value = (
             "blueprint_name: x\n"
         )
-        self.module = _load_desktop_gateway(self.utils, self.engines)
+        self.module = _load_iap_gateway(self.utils, self.engines)
 
     def _info(self, routes=(), **fields):
         gateway = _Gateway(**fields)
-        info = self.module.DesktopGatewayInfo(gateway)
+        info = self.module.IAPGatewayInfo(gateway)
         patcher = mock.patch.object(
-            self.module.DesktopGatewayInfo, "routes", return_value=list(routes)
+            self.module.IAPGatewayInfo, "routes", return_value=list(routes)
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -141,7 +150,7 @@ class LifecycleTests(unittest.TestCase):
     ROUTE = {"host": "c1-login.d.example.com",
              "backend_service": "projects/proj/global/backendServices/c1-login-desktop"}
 
-    def test_deploy_creates_the_certificate_then_routes_desktops(self):
+    def test_deploy_creates_the_certificate_then_routes_apps(self):
         info, gateway = self._info(routes=[self.ROUTE])
         info.deploy()
         self.assertEqual(self._gcluster_calls(), [
@@ -182,7 +191,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(gateway.load_balancer_deployed)
         self.assertEqual(gateway.status, "e")
 
-    def test_destroy_refuses_while_desktops_are_routed(self):
+    def test_destroy_refuses_while_apps_are_routed(self):
         info, gateway = self._info(routes=[self.ROUTE], status="r")
         with self.assertRaises(RuntimeError):
             info.destroy()
@@ -204,11 +213,52 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(gateway.certificate_dns_record, "")
         self.assertIn(("certificate_dns_record",), gateway.saved)
 
+class RoutesAndDnsTests(unittest.TestCase):
+    """Routes come from every source in ROUTE_SOURCES; DNS is checked as
+    public resolvers see it."""
+
+    def setUp(self):
+        utils = mock.MagicMock()
+        utils.load_config.return_value = {"baseDir": Path("/nonexistent")}
+        self.module = _load_iap_gateway(utils, mock.MagicMock())
+        self.gateway = _Gateway(status="r")
+
+    def _route(self, name, resource):
+        return self.module.Route(name=name, backend_service=f"{name}-be", title=name,
+                                 resource=resource, link=f"/{name}", path="/app")
+
+    def test_routes_from_every_source_except_the_excluded_record(self):
+        cluster, grafana = object(), object()
+        sources = (lambda project: [self._route("c1-login", cluster)],
+                   lambda project: [self._route("grafana", grafana)])
+        with mock.patch.object(self.module, "ROUTE_SOURCES", sources):
+            info = self.module.IAPGatewayInfo(self.gateway)
+            routes = info.routes()
+            self.assertEqual([r["host"] for r in routes],
+                             ["c1-login.d.example.com", "grafana.d.example.com"])
+            self.assertEqual(routes[1]["url"], "https://grafana.d.example.com/app")
+            self.assertEqual(routes[1]["backend_service"],
+                             "projects/proj/global/backendServices/grafana-be")
+            self.assertEqual([r["host"] for r in info.routes(exclude=cluster)],
+                             ["grafana.d.example.com"])
+
+    def test_dns_status_compares_public_answers(self):
+        answers = {("ofe-check.d.example.com", "A"): ["198.51.100.9"],
+                   ("_acme-challenge.d.example.com", "CNAME"): [CERT_RECORD["data"].rstrip(".")]}
+        self.module.cloud_info.get_public_dns_records.side_effect = (
+            lambda name, kind: answers[(name, kind)])
+        records = self.module.IAPGatewayInfo(self.gateway).dns_status()
+        self.assertEqual([(r["state"], r["found"]) for r in records], [
+            ("outdated", ["198.51.100.9"]),
+            ("ok", [CERT_RECORD["data"].rstrip(".")]),
+        ])
+
+
 class ViewConventionTests(unittest.TestCase):
     """Superuser pages; cluster-admin backend actions; destroy only by POST
     (CSRF-protected)."""
 
-    VIEWS = GHPCFE / "views" / "desktop_gateways.py"
+    VIEWS = GHPCFE / "views" / "iap_gateways.py"
 
     def _classes(self):
         tree = ast.parse(self.VIEWS.read_text())
@@ -236,7 +286,7 @@ class ViewConventionTests(unittest.TestCase):
                     if "BackendAsyncView" in self._bases(c)]
         self.assertEqual(
             sorted(c.name for c in backends),
-            ["BackendDeployDesktopGateway", "BackendDestroyDesktopGateway"],
+            ["BackendDeployIAPGateway", "BackendDestroyIAPGateway"],
         )
         for cls in backends:
             for name in ("get", "post"):
@@ -251,7 +301,7 @@ class ViewConventionTests(unittest.TestCase):
 
     def test_destroy_is_post_only(self):
         [destroy] = [c for c in self._classes()
-                     if c.name == "BackendDestroyDesktopGateway"]
+                     if c.name == "BackendDestroyIAPGateway"]
         methods = self._methods(destroy)
         self.assertIn("post", methods)
         self.assertNotIn("get", methods)

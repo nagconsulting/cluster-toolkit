@@ -1,0 +1,40 @@
+{
+  "module": "modules/network/pre-existing-vpc",
+  "kind": "terraform",
+  "required_apis": [
+    "compute.googleapis.com"
+  ],
+  "gcloud_enable_command": "gcloud services enable compute.googleapis.com",
+  "snippet": "- id: pre_existing_vpc\n  source: modules/network/pre-existing-vpc",
+  "auto_injected_inputs": [
+    {
+      "inputs": [
+        "project_id",
+        "region"
+      ],
+      "source": "from top-level vars"
+    }
+  ],
+  "optional_inputs": [
+    {
+      "name": "network_name",
+      "type": "string",
+      "default": "\"default\"",
+      "description": "Name of the existing VPC network"
+    },
+    {
+      "name": "subnetwork_name",
+      "type": "string",
+      "description": "Name of the pre-existing VPC subnetwork; defaults to var.network_name if set to null."
+    }
+  ],
+  "outputs": [
+    "network_id",
+    "network_name",
+    "network_self_link",
+    "subnetwork",
+    "subnetwork_address",
+    "subnetwork_name",
+    "subnetwork_self_link"
+  ]
+}

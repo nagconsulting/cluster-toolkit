@@ -1,0 +1,772 @@
+{
+  "module": "community/modules/scheduler/schedmd-slurm-gcp-v6-controller",
+  "kind": "terraform",
+  "required_apis": [
+    "compute.googleapis.com",
+    "iam.googleapis.com",
+    "storage.googleapis.com"
+  ],
+  "gcloud_enable_command": "gcloud services enable compute.googleapis.com iam.googleapis.com storage.googleapis.com",
+  "snippet": "- id: schedmd_slurm_gcp_v6_controller\n  source: community/modules/scheduler/schedmd-slurm-gcp-v6-controller\n  use: [vpc]",
+  "auto_injected_inputs": [
+    {
+      "inputs": [
+        "subnetwork_self_link",
+        "subnetwork_stack_type"
+      ],
+      "source": "from use: [vpc] (alternatives: pre-existing-subnetwork, pre-existing-vpc)"
+    },
+    {
+      "inputs": [
+        "deployment_name",
+        "labels",
+        "project_id",
+        "region",
+        "zone"
+      ],
+      "source": "from top-level vars"
+    }
+  ],
+  "optional_inputs": [
+    {
+      "name": "additional_disks",
+      "type": "list(object({auto_delete=optional(bool), boot=optional(bool), device_name=optional(string), disk_encryption_key=optional(string), disk_encryption_key_service_account=optional(string), disk_labels=optional(map(string)), disk_name=optional(string), disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), disk_resource_manager_tags=optional(map(string)), disk_size_gb=optional(number), disk_storage_pool=optional(string), disk_type=optional(string)}))",
+      "default": "[]",
+      "description": "List of maps of disks."
+    },
+    {
+      "name": "additional_networks",
+      "type": "list(object({access_config=optional(list(object({nat_ip=string, network_tier=string}))), alias_ip_range=optional(list(object({ip_cidr_range=string, subnetwork_range_name=string}))), ipv6_access_config=optional(list(object({network_tier=string}))), network=optional(string), network_attachment=optional(string), network_ip=optional(string), nic_type=optional(string), queue_count=optional(number), stack_type=optional(string), subnetwork=optional(string), subnetwork_project=optional(string)}))",
+      "default": "[]",
+      "description": "Additional network interface details for the controller, if any. For Private Service Connect interfaces, 'network_attachment' must be the full resource URI: projects/{project}/regions/{region}/networkAttachments/{name}.",
+      "validations": [
+        "In var.additional_networks, you must specify at least one of 'network', 'subnetwork', or 'network_attachment'. When 'network_attachment' is set, you cannot specify 'network', 'subnetwork', 'subnetwork_project', 'access_config', 'ipv6_access_config', or 'alias_ip_range'.",
+        "In var.additional_networks, 'network_attachment' must be the full resource URI: projects/{project}/regions/{region}/networkAttachments/{name}."
+      ]
+    },
+    {
+      "name": "advanced_machine_features",
+      "type": "object({enable_nested_virtualization=optional(bool), enable_uefi_networking=optional(bool), performance_monitoring_unit=optional(string), threads_per_core=optional(number), turbo_mode=optional(string), visible_core_count=optional(number)})",
+      "default": "{\"threads_per_core\":1}",
+      "description": "See https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#nested_advanced_machine_features"
+    },
+    {
+      "name": "allow_automatic_updates",
+      "type": "bool",
+      "default": "true",
+      "description": "If false, disables automatic system package updates on the created instances. This feature is only available on supported images (or images derived from them). For more details, see https://cloud.google.com/compute/docs/instances/create-hpc-vm#disable_automatic_updates"
+    },
+    {
+      "name": "backup_zone",
+      "type": "string",
+      "description": "Zone for the backup controller. If null, it will be placed in the same region, potentially different zone."
+    },
+    {
+      "name": "bandwidth_tier",
+      "type": "string",
+      "default": "\"platform_default\"",
+      "description": "Configures the network interface card and the maximum egress bandwidth for VMs. - Setting `platform_default` respects the Google Cloud Platform API default values for networking. - Setting `virtio_enabled` explicitly selects the VirtioNet network adapter. - Setting `gvnic_enabled` selects the gVNIC network adapter (without Tier 1 high bandwidth). - Setting `tier_1_enabled` selects both the gVNIC adapter and Tier 1 high bandwidth networking. - Note: both gVNIC and Tier 1 networking require a VM image with gVNIC support as well as specific VM families and shapes. - See [official docs](https://cloud.google.com/compute/docs/networking/configure-vm-with-high-bandwidth-configuration) for more details.",
+      "validations": [
+        "Allowed values for bandwidth_tier are 'platform_default', 'virtio_enabled', 'gvnic_enabled', or 'tier_1_enabled'."
+      ],
+      "constraints": {
+        "allowed_values": [
+          "platform_default",
+          "virtio_enabled",
+          "gvnic_enabled",
+          "tier_1_enabled"
+        ],
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "bucket_dir",
+      "type": "string",
+      "description": "Bucket directory for cluster files to be put into. If not specified, then one will be chosen based on slurm_cluster_name."
+    },
+    {
+      "name": "bucket_name",
+      "type": "string",
+      "description": "Name of GCS bucket. Ignored when 'create_bucket' is true."
+    },
+    {
+      "name": "can_ip_forward",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable IP forwarding, for NAT instances for example."
+    },
+    {
+      "name": "cgroup_conf_tpl",
+      "type": "string",
+      "description": "Slurm cgroup.conf template file path."
+    },
+    {
+      "name": "cloud_parameters",
+      "type": "object({no_comma_params=optional(bool), private_data=optional(list(string)), prolog_flags=optional(string), resume_rate=optional(number), resume_timeout=optional(number), scheduler_parameters=optional(list(string)), skip_nodeset_lines=optional(bool), slurmd_timeout=optional(number), suspend_rate=optional(number), suspend_timeout=optional(number), switch_type=optional(string), topology_param=optional(string), topology_plugin=optional(string), topology_region_switches=optional(bool), tree_width=optional(number), unkillable_step_timeout=optional(number)})",
+      "default": "{}",
+      "description": "cloud.conf options. Defaults inherited from [Slurm GCP repo](https://github.com/GoogleCloudPlatform/slurm-gcp/blob/master/terraform/slurm_cluster/modules/slurm_files/README_TF.md#input_cloud_parameters)"
+    },
+    {
+      "name": "cloudsql",
+      "type": "object({db_name=string, password=string, server_ip=string, user=string, user_managed_replication=optional(list(object({location=string, kms_key_name=optional(string)})))})",
+      "description": "Use this database instead of the one on the controller. server_ip : Address of the database server. user : The user to access the database as. password : The password, given the user, to access the given database. (sensitive) db_name : The database to access. user_managed_replication : The list of location and (optional) kms_key_name for secret"
+    },
+    {
+      "name": "compute_startup_scripts_timeout",
+      "type": "number",
+      "default": "300",
+      "description": "The timeout (seconds) applied to each startup script in compute nodes. If any script exceeds this timeout, then the instance setup process is considered failed and handled accordingly. NOTE: When set to 0, the timeout is considered infinite and thus disabled."
+    },
+    {
+      "name": "controller_ha_type",
+      "type": "string",
+      "default": "\"zonal\"",
+      "description": "Type of Managed Instance Group for controllers: 'zonal' or 'regional'.",
+      "validations": [
+        "The controller_ha_type must be either 'zonal' or 'regional'."
+      ],
+      "constraints": {
+        "allowed_values": [
+          "zonal",
+          "regional"
+        ],
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "controller_load_balancer_ip",
+      "type": "string",
+      "description": "Optional static IP address to assign to the controller Internal Load Balancer (VIP). If null, one will be dynamically assigned from the subnetwork."
+    },
+    {
+      "name": "controller_network_attachment",
+      "type": "string",
+      "description": "SelfLink for NetworkAttachment to be attached to the controller, if any.",
+      "validations": [
+        "Variable 'controller_network_attachment' must be the full resource URI: projects/{project}/regions/{region}/networkAttachments/{name}."
+      ]
+    },
+    {
+      "name": "controller_project_id",
+      "type": "string",
+      "description": "Optionally. Provision controller and config bucket in the different project"
+    },
+    {
+      "name": "controller_startup_script",
+      "type": "string",
+      "default": "\"# no-op\"",
+      "description": "Startup script used by the controller VM."
+    },
+    {
+      "name": "controller_startup_scripts_timeout",
+      "type": "number",
+      "default": "300",
+      "description": "The timeout (seconds) applied to each script in controller_startup_scripts. If any script exceeds this timeout, then the instance setup process is considered failed and handled accordingly. NOTE: When set to 0, the timeout is considered infinite and thus disabled."
+    },
+    {
+      "name": "controller_state_disk",
+      "type": "object({size=number, type=string, disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), provisioned_iops=optional(number), provisioned_throughput=optional(number), storage_pool=optional(string)})",
+      "default": "{\"size\":50,\"type\":\"pd-ssd\"}",
+      "description": "A disk that will be attached to the controller instance template to save state of slurm. The disk is created and used by default. To disable this feature, set this variable to null. NOTE: This will not save the contents at /opt/apps and /home. To preserve those, they must be saved externally.",
+      "validations": [
+        "Storage pools are only supported with Hyperdisk types (balanced or throughput).",
+        "disk_provisioned_iops is only supported with hyperdisk-balanced, hyperdisk-extreme, or pd-extreme disk types.",
+        "disk_provisioned_throughput is only supported with hyperdisk-balanced, hyperdisk-throughput, or hyperdisk-ml disk types."
+      ]
+    },
+    {
+      "name": "create_bucket",
+      "type": "bool",
+      "default": "true",
+      "description": "Create GCS bucket instead of using an existing one."
+    },
+    {
+      "name": "create_nfs_firewall_rules",
+      "type": "bool",
+      "default": "true",
+      "description": "If true, create VPC firewall rules that allow NFS traffic (TCP/UDP ports 111, 2049 and 20048) to the controller only from instances tagged with the Slurm cluster name and from extra_nfs_client_cidrs, and deny it from all other sources. Set to false if you manage firewall rules yourself, for example in a Shared VPC where the deployer cannot create firewall rules in the host project."
+    },
+    {
+      "name": "disk_auto_delete",
+      "type": "bool",
+      "default": "true",
+      "description": "Whether or not the boot disk should be auto-deleted."
+    },
+    {
+      "name": "disk_encryption_key",
+      "type": "string",
+      "description": "The id of the encryption key that is stored in Google Cloud KMS to use to encrypt all the disks on this instance"
+    },
+    {
+      "name": "disk_encryption_key_service_account",
+      "type": "string",
+      "description": "The service account being used for the encryption request for the given KMS key. If absent, the Compute Engine default service account is used."
+    },
+    {
+      "name": "disk_labels",
+      "type": "map(string)",
+      "default": "{}",
+      "description": "Labels specific to the boot disk. These will be merged with var.labels."
+    },
+    {
+      "name": "disk_provisioned_iops",
+      "type": "number",
+      "description": "Indicates how many IOPS to provision for the boot disk. This sets the number of I/O operations per second that the disk can handle."
+    },
+    {
+      "name": "disk_provisioned_throughput",
+      "type": "number",
+      "description": "Indicates how much throughput to provision for the boot disk, in MB/s. This sets the amount of data that can be read or written from the disk per second."
+    },
+    {
+      "name": "disk_resource_manager_tags",
+      "type": "map(string)",
+      "default": "{}",
+      "description": "(Optional) A set of key/value resource manager tag pairs to bind to the instance disks. Keys must be in the format tagKeys/{tag_key_id}, and values are in the format tagValues/456.",
+      "validations": [
+        "All Resource Manager tag values should be in the format 'tagValues/[0-9]+'",
+        "All Resource Manager tag keys should be in the format 'tagKeys/[0-9]+'"
+      ]
+    },
+    {
+      "name": "disk_size_gb",
+      "type": "number",
+      "default": "50",
+      "description": "Boot disk size in GB."
+    },
+    {
+      "name": "disk_storage_pool",
+      "type": "string",
+      "description": "Storage pool to use for the boot disk. Note that storage pools are only supported with Hyperdisk types. For boot disks, only hyperdisk-balanced is supported. You must provide an existing storage pool, as this module does not create new ones."
+    },
+    {
+      "name": "disk_type",
+      "type": "string",
+      "default": "\"pd-ssd\"",
+      "description": "Boot disk type, can be either hyperdisk-balanced, pd-ssd, pd-standard, pd-balanced, or pd-extreme."
+    },
+    {
+      "name": "enable_backup_controller",
+      "type": "bool",
+      "default": "false",
+      "description": "Enables a secondary backup controller for High Availability.",
+      "validations": [
+        "When enable_backup_controller is true, controller_state_disk must be set to null, network_storage must contain a shared mount for '/var/spool/slurm' to sync state, at least 2 static_ips must be provided, and an external database (cloudsql) must be configured."
+      ]
+    },
+    {
+      "name": "enable_bigquery_load",
+      "type": "bool",
+      "default": "false",
+      "description": "Enables loading of cluster job usage into big query. NOTE: Requires Google Bigquery API."
+    },
+    {
+      "name": "enable_chs_gpu_health_check_epilog",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable a Cluster Health Sacnner(CHS) GPU health check that slurmd executes as an epilog script after completing a job step from a new job allocation. Compute nodes that fail GPU health check during epilog will be marked as drained. Find more details at: https://github.com/GoogleCloudPlatform/cluster-toolkit/tree/main/docs/CHS-Slurm.md"
+    },
+    {
+      "name": "enable_chs_gpu_health_check_prolog",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable a Cluster Health Sacnner(CHS) GPU health check that slurmd executes as a prolog script whenever it is asked to run a job step from a new job allocation. Compute nodes that fail GPU health check during prolog will be marked as drained. Find more details at: https://github.com/GoogleCloudPlatform/cluster-toolkit/tree/main/docs/CHS-Slurm.md"
+    },
+    {
+      "name": "enable_cleanup_compute",
+      "type": "bool",
+      "default": "true",
+      "description": "Enables automatic cleanup of compute nodes and resource policies (e.g. placement groups) managed by this module, when cluster is destroyed. *WARNING*: Toggling this off will impact the running workload. Deployed compute nodes will be destroyed."
+    },
+    {
+      "name": "enable_confidential_vm",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable the Confidential VM configuration. Note: the instance image must support option."
+    },
+    {
+      "name": "enable_controller_load_balancer",
+      "type": "bool",
+      "default": "false",
+      "description": "Enables an Internal Load Balancer (ILB) in front of the controllers for stable Virtual IP and network-level failover.",
+      "validations": [
+        "The Internal Load Balancer ('enable_controller_load_balancer') can only be enabled if High Availability ('enable_backup_controller') is enabled."
+      ]
+    },
+    {
+      "name": "enable_controller_public_ips",
+      "type": "bool",
+      "default": "false",
+      "description": "If set to true. The controller will have a random public IP assigned to it. Ignored if access_config is set."
+    },
+    {
+      "name": "enable_debug_logging",
+      "type": "bool",
+      "default": "false",
+      "description": "Enables debug logging mode."
+    },
+    {
+      "name": "enable_default_mounts",
+      "type": "bool",
+      "description": "Enable default global network storage from the controller - /home - /opt/apps"
+    },
+    {
+      "name": "enable_expedited_requeue",
+      "type": "bool",
+      "default": "true",
+      "description": "Enables Expedited Requeue, which automatically requeues eligible jobs and grants them the highest priority upon node failure. (Usage: sbatch --requeue=expedite)"
+    },
+    {
+      "name": "enable_external_prolog_epilog",
+      "type": "bool",
+      "description": "Automatically enable a script that will execute prolog and epilog scripts shared by NFS from the controller to compute nodes. Find more details at: https://github.com/GoogleCloudPlatform/slurm-gcp/blob/master/tools/prologs-epilogs/README.md"
+    },
+    {
+      "name": "enable_health_check_start_only",
+      "type": "bool",
+      "default": "false",
+      "description": "Adjusts the Slurm HealthCheckNodeState behavior to run health checks solely upon node initialization. This prevents continuous health check polling."
+    },
+    {
+      "name": "enable_hybrid",
+      "type": "bool",
+      "default": "false",
+      "description": "Enables use of hybrid controller mode. When true, controller_hybrid_config will be used instead of controller_instance_config and will disable login instances."
+    },
+    {
+      "name": "enable_openmetrics",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable native Prometheus OpenMetrics telemetry via Slurm and Google Cloud Ops Agent"
+    },
+    {
+      "name": "enable_oslogin",
+      "type": "bool",
+      "default": "true",
+      "description": "Enables Google Cloud os-login for user login and authentication for VMs. See https://cloud.google.com/compute/docs/oslogin"
+    },
+    {
+      "name": "enable_shielded_vm",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable the Shielded VM configuration. Note: the instance image must support option."
+    },
+    {
+      "name": "enable_slurm_auth",
+      "type": "bool",
+      "default": "true",
+      "description": "Enables slurm authentication instead of munge.",
+      "validations": [
+        "DEPRECATION NOTICE: Legacy MUNGE-based authentication is end-of-support and no longer maintained in Cluster Toolkit; the option to use MUNGE will be completely removed soon. Please migrate your blueprint to Slurm Native Authentication. See docs/slurm-native-auth-migration-guide.md for migration steps."
+      ]
+    },
+    {
+      "name": "endpoint_versions",
+      "type": "object({compute=string})",
+      "default": "{\"compute\":\"beta\"}",
+      "description": "Version of the API to use (The compute service is the only API currently supported)"
+    },
+    {
+      "name": "epilog_scripts",
+      "type": "list(object({filename=string, content=optional(string), source=optional(string)}))",
+      "default": "[]",
+      "description": "List of scripts to be used for Epilog. Programs for the slurmd to execute on every node when a user's job completes. See https://slurm.schedmd.com/slurm.conf.html#OPT_Epilog.",
+      "validations": [
+        "Either 'content' or 'source' must be defined, but not both."
+      ]
+    },
+    {
+      "name": "experimental",
+      "type": "object({enable_async_reply=optional(bool)})",
+      "default": "{}",
+      "description": "Experimental Slurm settings. These features are subject to change and may be modified in future releases."
+    },
+    {
+      "name": "extra_logging_flags",
+      "type": "map(bool)",
+      "default": "{}",
+      "description": "The only available flag is `trace_api`"
+    },
+    {
+      "name": "extra_nfs_client_cidrs",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "Additional IPv4 CIDR ranges allowed to mount NFS exports from the controller (/home, /opt/apps, the Slurm key directory and other controller-hosted network storage). By default exports are limited to the primary subnetwork ranges of the controller, login nodes, nodesets and dynamic nodesets (nodeset_dyn). Add ranges here for clients in other subnetworks, such as GKE nodesets outside the cluster's exported subnetworks, externally managed dynamic nodes, or hosts in peered VPCs that must mount controller storage. Entries must be canonical IPv4 CIDR ranges of /8 or narrower (no host bits or leading zeros). When create_nfs_firewall_rules is true, this also opens a CIDR-wide priority-998 firewall allow rule for these ranges. After changing this on a running cluster, redeploy and then run `sudo /slurm/scripts/setup_network_storage.py --refresh-exports` on the controller to update its exports.",
+      "validations": [
+        "Each entry in extra_nfs_client_cidrs must be a canonical CIDR range with no leading zeros or host bits set, e.g. 10.0.0.0/16.",
+        "extra_nfs_client_cidrs supports IPv4 ranges only.",
+        "extra_nfs_client_cidrs must not contain ranges broader than /8; such ranges would export controller storage to (nearly) every host."
+      ]
+    },
+    {
+      "name": "gcloud_path_override",
+      "type": "string",
+      "default": "\"\"",
+      "description": "Directory of the gcloud executable to be used during cleanup"
+    },
+    {
+      "name": "guest_accelerator",
+      "type": "list(object({count=number, type=string}))",
+      "default": "[]",
+      "description": "List of the type and count of accelerator cards attached to the instance.",
+      "validations": [
+        "The Slurm modules supports 0 or 1 models of accelerator card on each node."
+      ]
+    },
+    {
+      "name": "health_check",
+      "type": "object({check_interval_sec=optional(number), create_firewall_rule=optional(bool), enable_logging=optional(bool), healthy_threshold=optional(number), initial_delay_sec=optional(number), port=optional(number), port_name=optional(string), request_path=optional(string), timeout_sec=optional(number), type=optional(string), unhealthy_threshold=optional(number)})",
+      "default": "{}",
+      "description": "Health check and autohealing configuration for controller HA instance groups.",
+      "validations": [
+        "The health_check.type must be either 'tcp' or 'http'.",
+        "The health_check.timeout_sec must be less than or equal to health_check.check_interval_sec."
+      ]
+    },
+    {
+      "name": "hybrid_conf",
+      "type": "object({slurm_control_host=string, google_app_cred_path=optional(string), service_account_email=optional(string), slurm_bin_dir=optional(string), slurm_control_addr=optional(string), slurm_control_host_port=optional(string), slurm_gid=optional(number), slurm_log_dir=optional(string), slurm_uid=optional(number), slurm_version=optional(string)})",
+      "description": "The hybrid configuration"
+    },
+    {
+      "name": "install_dir",
+      "type": "string",
+      "description": "Directory where the hybrid configuration directory will be installed on the on-premise controller (e.g. /etc/slurm/hybrid). This updates the prefix path for the resume and suspend scripts in the generated `cloud.conf` file. This variable should be used when the TerraformHost and the SlurmctldHost are different. This will default to var.output_dir if null."
+    },
+    {
+      "name": "instance_image",
+      "type": "map(string)",
+      "default": "{\"family\":\"aci-cpu-rocky-linux-9-slurm-2605-amd64\",\"project\":\"advanced-compute-images\"}",
+      "description": "Defines the image that will be used in the Slurm controller VM instance. Expected Fields: name: The name of the image. Mutually exclusive with family. family: The image family to use. Mutually exclusive with name. project: The project where the image is hosted. For more information on creating custom images that comply with Slurm on GCP see the \"Slurm on GCP Custom Images\" section in docs/vm-images.md.",
+      "validations": [
+        "In var.instance_image, the \"project\" field must be a string set to the Cloud project ID.",
+        "In var.instance_image, exactly one of \"family\" or \"name\" fields must be set to desired image family or name.",
+        "In 'instance_image', at most one of the \"family\" or \"name\" fields can be set."
+      ]
+    },
+    {
+      "name": "instance_image_custom",
+      "type": "bool",
+      "default": "false",
+      "description": "A flag that designates that the user is aware that they are requesting to use a custom and potentially incompatible image for this Slurm on GCP module. If the field is set to false, only the compatible families and project names will be accepted. The deployment will fail with any other image family or name. If set to true, no checks will be done. See: https://goo.gle/hpc-slurm-images"
+    },
+    {
+      "name": "login_network_storage",
+      "type": "list(object({fs_type=string, local_mount=string, mount_options=string, remote_mount=string, server_ip=string, local_mount_owner=optional(string), local_mount_permissions=optional(string)}))",
+      "default": "[]",
+      "description": "An array of network attached storage mounts to be configured on all login nodes."
+    },
+    {
+      "name": "login_nodes",
+      "type": "list(object({advanced_machine_features=object({enable_nested_virtualization=optional(bool), enable_uefi_networking=optional(bool), performance_monitoring_unit=optional(string), threads_per_core=optional(number), turbo_mode=optional(string), visible_core_count=optional(number)}), group_name=string, subnetwork=string, access_config=optional(list(object({nat_ip=string, network_tier=string}))), additional_disks=optional(list(object({auto_delete=optional(bool), boot=optional(bool), device_name=optional(string), disk_encryption_key=optional(string), disk_encryption_key_service_account=optional(string), disk_labels=optional(map(string)), disk_name=optional(string), disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), disk_resource_manager_tags=optional(map(string)), disk_size_gb=optional(number), disk_storage_pool=optional(string), disk_type=optional(string)}))), additional_networks=optional(list(object({access_config=optional(list(object({nat_ip=string, network_tier=string}))), alias_ip_range=optional(list(object({ip_cidr_range=string, subnetwork_range_name=string}))), ipv6_access_config=optional(list(object({network_tier=string}))), network=optional(string), network_attachment=optional(string), network_ip=optional(string), nic_type=optional(string), queue_count=optional(number), stack_type=optional(string), subnetwork=optional(string), subnetwork_project=optional(string)}))), bandwidth_tier=optional(string), can_ip_forward=optional(bool), disk_auto_delete=optional(bool), disk_encryption_key=optional(string), disk_encryption_key_service_account=optional(string), disk_labels=optional(map(string)), disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), disk_resource_manager_tags=optional(map(string)), disk_size_gb=optional(number), disk_storage_pool=optional(string), disk_type=optional(string), enable_confidential_vm=optional(bool), enable_oslogin=optional(bool), enable_shielded_vm=optional(bool), gpu=optional(object({count=number, type=string})), labels=optional(map(string)), machine_type=optional(string), metadata=optional(map(string)), min_cpu_platform=optional(string), num_instances=optional(number), on_host_maintenance=optional(string), preemptible=optional(bool), region=optional(string), resource_manager_tags=optional(map(string)), service_account=optional(object({email=optional(string), scopes=optional(list(string))})), shielded_instance_config=optional(object({enable_integrity_monitoring=optional(bool), enable_secure_boot=optional(bool), enable_vtpm=optional(bool)})), source_image=optional(string), source_image_family=optional(string), source_image_project=optional(string), spot=optional(bool), startup_script=optional(list(object({content=string, filename=string}))), static_ips=optional(list(string)), tags=optional(list(string)), termination_action=optional(string), zone=optional(string)}))",
+      "default": "[]",
+      "description": "List of slurm login instance definitions.",
+      "validations": [
+        "All login_nodes must have a unique group name.",
+        "In var.login_nodes[*].additional_networks, you must specify at least one of 'network', 'subnetwork', or 'network_attachment'. When 'network_attachment' is set, you cannot specify 'network', 'subnetwork', 'subnetwork_project', 'access_config', 'ipv6_access_config', or 'alias_ip_range'.",
+        "In var.login_nodes[*].additional_networks, 'network_attachment' must be the full resource URI: projects/{project}/regions/{region}/networkAttachments/{name}."
+      ]
+    },
+    {
+      "name": "login_startup_script",
+      "type": "string",
+      "default": "\"# no-op\"",
+      "description": "Startup script used by the login VMs."
+    },
+    {
+      "name": "login_startup_scripts_timeout",
+      "type": "number",
+      "default": "300",
+      "description": "The timeout (seconds) applied to each script in login_startup_scripts. If any script exceeds this timeout, then the instance setup process is considered failed and handled accordingly. NOTE: When set to 0, the timeout is considered infinite and thus disabled."
+    },
+    {
+      "name": "machine_type",
+      "type": "string",
+      "default": "\"c2-standard-4\"",
+      "description": "Machine type to create."
+    },
+    {
+      "name": "metadata",
+      "type": "map(string)",
+      "default": "{}",
+      "description": "Metadata, provided as a map."
+    },
+    {
+      "name": "min_cpu_platform",
+      "type": "string",
+      "description": "Specifies a minimum CPU platform. Applicable values are the friendly names of CPU platforms, such as Intel Haswell or Intel Skylake. See the complete list: https://cloud.google.com/compute/docs/instances/specify-min-cpu-platform"
+    },
+    {
+      "name": "munge_mount",
+      "type": "object({fs_type=string, mount_options=string, remote_mount=string, server_ip=string})",
+      "default": "{\"fs_type\":\"nfs\",\"mount_options\":\"\",\"remote_mount\":\"/etc/munge/\",\"server_ip\":null}",
+      "description": "Remote munge mount for compute and login nodes to acquire the munge.key. By default, the munge mount server will be assumed to be the `var.slurm_control_host` (or `var.slurm_control_addr` if non-null) when `server_ip=null`."
+    },
+    {
+      "name": "named_ports",
+      "type": "list(object({name=string, port=number}))",
+      "default": "[]",
+      "description": "Named ports for the controller instance group.",
+      "validations": [
+        "All named port numbers must be between 1 and 65535.",
+        "All named port names must be valid RFC 1035 labels (1-63 characters, lowercase letters, numbers, or hyphens, starting with a letter and ending with a letter or number).",
+        "All named port names must be unique."
+      ]
+    },
+    {
+      "name": "network_storage",
+      "type": "list(object({fs_type=string, local_mount=string, mount_options=string, remote_mount=string, server_ip=string, client_install_runner=optional(map(string)), local_mount_owner=optional(string), local_mount_permissions=optional(string), mount_runner=optional(map(string))}))",
+      "default": "[]",
+      "description": "An array of network attached storage mounts to be configured on all instances."
+    },
+    {
+      "name": "nfs_export_root_squash",
+      "type": "bool",
+      "default": "false",
+      "description": "If true, export cluster-internal controller mounts (/home, /opt/apps and other controller-hosted network storage) with root_squash instead of no_root_squash. Root on login and compute nodes then cannot write to these mounts as root, which breaks tasks such as creating home directories on first login or installing software into /opt/apps as root. The Slurm key directory and GCS bucket mount always remain exported `ro,no_root_squash`. After changing this on a running cluster, redeploy and then run `sudo /slurm/scripts/setup_network_storage.py --refresh-exports` on the controller to update its exports."
+    },
+    {
+      "name": "nodeset",
+      "type": "list(object({advanced_machine_features=object({enable_nested_virtualization=optional(bool), enable_uefi_networking=optional(bool), performance_monitoring_unit=optional(string), threads_per_core=optional(number), turbo_mode=optional(string), visible_core_count=optional(number)}), dws_flex=object({enabled=bool, max_run_duration=number, use_bulk_insert=bool, use_job_duration=bool}), future_reservation=string, instance_properties_json=string, nodeset_name=string, subnetwork_self_link=string, zone_policy_allow=set(string), zone_policy_deny=set(string), zone_target_shape=string, accelerator_topology=optional(string), access_config=optional(list(object({nat_ip=string, network_tier=string}))), additional_disks=optional(list(object({auto_delete=optional(bool), boot=optional(bool), device_name=optional(string), disk_labels=optional(map(string)), disk_name=optional(string), disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), disk_resource_manager_tags=optional(map(string)), disk_size_gb=optional(number), disk_storage_pool=optional(string), disk_type=optional(string)}))), additional_networks=optional(list(object({access_config=optional(list(object({nat_ip=string, network_tier=string}))), alias_ip_range=optional(list(object({ip_cidr_range=string, subnetwork_range_name=string}))), ipv6_access_config=optional(list(object({network_tier=string}))), network=optional(string), network_attachment=optional(string), network_ip=optional(string), nic_type=optional(string), queue_count=optional(number), stack_type=optional(string), subnetwork=optional(string), subnetwork_project=optional(string)}))), bandwidth_tier=optional(string), can_ip_forward=optional(bool), confidential_instance_type=optional(string), disk_auto_delete=optional(bool), disk_encryption_key=optional(string), disk_encryption_key_service_account=optional(string), disk_labels=optional(map(string)), disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), disk_resource_manager_tags=optional(map(string)), disk_size_gb=optional(number), disk_storage_pool=optional(string), disk_type=optional(string), enable_confidential_vm=optional(bool), enable_maintenance_reservation=optional(bool), enable_opportunistic_maintenance=optional(bool), enable_oslogin=optional(bool), enable_placement=optional(bool), enable_shielded_vm=optional(bool), gpu=optional(object({count=number, type=string})), gpu_count=optional(number), instance_flexibility_policy=optional(object({instance_selections=list(object({machine_types=set(string), name=optional(string), rank=optional(number)}))})), labels=optional(map(string)), machine_type=optional(string), maintenance_interval=optional(string), metadata=optional(map(string)), min_cpu_platform=optional(string), network_storage=optional(list(object({fs_type=string, local_mount=string, mount_options=string, remote_mount=string, server_ip=string, client_install_runner=optional(map(string)), local_mount_owner=optional(string), local_mount_permissions=optional(string), mount_runner=optional(map(string))}))), network_tier=optional(string), node_conf=optional(map(string)), node_count_dynamic_max=optional(number), node_count_static=optional(number), on_host_maintenance=optional(string), placement_max_distance=optional(number), preemptible=optional(bool), provisioning_engine=optional(string), region=optional(string), reservation_name=optional(string), resource_manager_tags=optional(map(string)), service_account=optional(object({email=optional(string), scopes=optional(list(string))})), shielded_instance_config=optional(object({enable_integrity_monitoring=optional(bool), enable_secure_boot=optional(bool), enable_vtpm=optional(bool)})), source_image=optional(string), source_image_family=optional(string), source_image_project=optional(string), spot=optional(bool), startup_script=optional(list(object({content=string, filename=string}))), tags=optional(list(string)), termination_action=optional(string)}))",
+      "default": "[]",
+      "description": "Define nodesets, as a list.",
+      "validations": [
+        "In var.nodeset[*].additional_networks, you must specify at least one of 'network', 'subnetwork', or 'network_attachment'. When 'network_attachment' is set, you cannot specify 'network', 'subnetwork', 'subnetwork_project', 'access_config', 'ipv6_access_config', or 'alias_ip_range'.",
+        "In var.nodeset[*].additional_networks, 'network_attachment' must be the full resource URI: projects/{project}/regions/{region}/networkAttachments/{name}."
+      ]
+    },
+    {
+      "name": "nodeset_dyn",
+      "type": "list(object({nodeset_feature=string, nodeset_name=string, subnetwork_self_link=optional(string)}))",
+      "default": "[]",
+      "description": "Defines dynamic nodesets, as a list."
+    },
+    {
+      "name": "on_host_maintenance",
+      "type": "string",
+      "default": "\"MIGRATE\"",
+      "description": "Instance availability Policy."
+    },
+    {
+      "name": "output_dir",
+      "type": "string",
+      "description": "Directory where this module will write its files to. These files include: cloud.conf; cloud_gres.conf; config.yaml; resume.py; suspend.py; and util.py."
+    },
+    {
+      "name": "partitions",
+      "type": "list(object({partition_name=string, enable_job_exclusive=optional(bool), partition_conf=optional(map(string)), partition_nodeset=optional(list(string)), partition_nodeset_dyn=optional(list(string))}))",
+      "default": "[]",
+      "description": "Cluster partitions as a list. See module slurm_partition.",
+      "validations": [
+        "All partitions must have a unique partition_name.",
+        "At least one partition must be provided to the Slurm controller."
+      ]
+    },
+    {
+      "name": "preemptible",
+      "type": "bool",
+      "default": "false",
+      "description": "Allow the instance to be preempted."
+    },
+    {
+      "name": "prolog_scripts",
+      "type": "list(object({filename=string, content=optional(string), source=optional(string)}))",
+      "default": "[]",
+      "description": "List of scripts to be used for Prolog. Programs for the slurmd to execute whenever it is asked to run a job step from a new job allocation. See https://slurm.schedmd.com/slurm.conf.html#OPT_Prolog.",
+      "validations": [
+        "Either 'content' or 'source' must be defined, but not both."
+      ]
+    },
+    {
+      "name": "resource_manager_tags",
+      "type": "map(string)",
+      "default": "{}",
+      "description": "(Optional) A set of key/value resource manager tag pairs to bind to the instances. Keys must be in the format tagKeys/{tag_key_id}, and values are in the format tagValues/456.",
+      "validations": [
+        "All Resource Manager tag values should be in the format 'tagValues/[0-9]+'",
+        "All Resource Manager tag keys should be in the format 'tagKeys/[0-9]+'"
+      ]
+    },
+    {
+      "name": "service_account_email",
+      "type": "string",
+      "description": "Service account e-mail address to attach to the controller instance."
+    },
+    {
+      "name": "service_account_scopes",
+      "type": "set(string)",
+      "default": "[\"https://www.googleapis.com/auth/cloud-platform\"]",
+      "description": "Scopes to attach to the controller instance."
+    },
+    {
+      "name": "shielded_instance_config",
+      "type": "object({enable_integrity_monitoring=bool, enable_secure_boot=bool, enable_vtpm=bool})",
+      "default": "{\"enable_integrity_monitoring\":true,\"enable_secure_boot\":true,\"enable_vtpm\":true}",
+      "description": "Shielded VM configuration for the instance. Note: not used unless enable_shielded_vm is 'true'. enable_integrity_monitoring : Compare the most recent boot measurements to the integrity policy baseline and return a pair of pass/fail results depending on whether they match or not. enable_secure_boot : Verify the digital signature of all boot components, and halt the boot process if signature verification fails. enable_vtpm : Use a virtualized trusted platform module, which is a specialized computer chip you can use to encrypt objects like keys and certificates."
+    },
+    {
+      "name": "slurm_bucket_kms_key",
+      "type": "string",
+      "description": "Customer-managed encryption key self-link to use for the Slurm configuration bucket."
+    },
+    {
+      "name": "slurm_cluster_name",
+      "type": "string",
+      "description": "Cluster name, used for resource naming and slurm accounting. If not provided it will default to the first 8 characters of the deployment name (removing any invalid characters).",
+      "validations": [
+        "Variable 'slurm_cluster_name' must be a match of regex '^[a-z]([-a-z0-9]{0,19})$'."
+      ],
+      "constraints": {
+        "pattern": "^[a-z]([-a-z0-9]{0,19})$",
+        "allow_null": true,
+        "sources": [
+          "metadata",
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "slurm_conf_template",
+      "type": "string",
+      "description": "Slurm slurm.conf template. Content of the file in 'slurm_conf_tpl' is used if this is not set."
+    },
+    {
+      "name": "slurm_conf_tpl",
+      "type": "string",
+      "description": "Slurm slurm.conf template file path. This path is used only if raw content is not provided in 'slurm_conf_template'."
+    },
+    {
+      "name": "slurm_control_host_port",
+      "type": "string",
+      "default": "\"6818\"",
+      "description": "The port number that the Slurm controller, slurmctld, listens to for work.",
+      "validations": [
+        "The slurm_control_host_port must be a valid port number between 1 and 65535."
+      ]
+    },
+    {
+      "name": "slurm_key_mount",
+      "type": "object({fs_type=string, mount_options=string, remote_mount=string, server_ip=string})",
+      "description": "Remote mount for compute and login nodes to acquire the slurm.key."
+    },
+    {
+      "name": "slurmdbd_conf_tpl",
+      "type": "string",
+      "description": "Slurm slurmdbd.conf template file path."
+    },
+    {
+      "name": "static_ips",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "List of static IPs for VM instances.",
+      "validations": [
+        "The Slurm module supports 0, 1, or 2 static IPs on controller instances."
+      ]
+    },
+    {
+      "name": "tags",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "Network tag list."
+    },
+    {
+      "name": "task_epilog_scripts",
+      "type": "list(object({filename=string, content=optional(string), source=optional(string)}))",
+      "default": "[]",
+      "description": "List of scripts to be used for TaskEpilog. Programs for the slurmd to execute as the slurm job's owner after termination of each task. See https://slurm.schedmd.com/slurm.conf.html#OPT_TaskEpilog.",
+      "validations": [
+        "Either 'content' or 'source' must be defined, but not both."
+      ]
+    },
+    {
+      "name": "task_prolog_scripts",
+      "type": "list(object({filename=string, content=optional(string), source=optional(string)}))",
+      "default": "[]",
+      "description": "List of scripts to be used for TaskProlog. Programs for the slurmd to execute as the slurm job's owner prior to initiation of each task. See https://slurm.schedmd.com/slurm.conf.html#OPT_TaskProlog.",
+      "validations": [
+        "Either 'content' or 'source' must be defined, but not both."
+      ]
+    },
+    {
+      "name": "universe_domain",
+      "type": "string",
+      "default": "\"googleapis.com\"",
+      "description": "Domain address for alternate API universe"
+    }
+  ],
+  "deprecated_inputs": [
+    {
+      "name": "compute_startup_script",
+      "type": "any",
+      "description": "DEPRECATED: `compute_startup_script` has been deprecated. Use `startup_script` of nodeset module instead."
+    },
+    {
+      "name": "disable_controller_public_ips",
+      "type": "bool",
+      "description": "DEPRECATED: Use `enable_controller_public_ips` instead."
+    },
+    {
+      "name": "disable_default_mounts",
+      "type": "bool",
+      "description": "DEPRECATED: Use `enable_default_mounts` instead."
+    },
+    {
+      "name": "disable_smt",
+      "type": "bool",
+      "description": "DEPRECATED: Use `advanced_machine_features.threads_per_core` instead."
+    },
+    {
+      "name": "enable_devel",
+      "type": "bool",
+      "description": "DEPRECATED: It is always on, remove `enable_devel` variable."
+    },
+    {
+      "name": "enable_slurm_gcp_plugins",
+      "type": "any",
+      "description": "DEPRECATED: Slurm GCP plugins have been deprecated. Instead of 'max_hops' plugin please use the 'placement_max_distance' nodeset property. Instead of 'enable_vpmu' plugin please use 'advanced_machine_features.performance_monitoring_unit' nodeset property."
+    },
+    {
+      "name": "enable_smt",
+      "type": "bool",
+      "description": "DEPRECATED: Use `advanced_machine_features.threads_per_core` instead."
+    },
+    {
+      "name": "instance_template",
+      "type": "string",
+      "description": "DEPRECATED: Instance template can not be specified for controller."
+    },
+    {
+      "name": "service_account",
+      "type": "object({email=string, scopes=set(string)})",
+      "description": "DEPRECATED: Use `service_account_email` and `service_account_scopes` instead."
+    }
+  ],
+  "outputs": [
+    "controller_instance_group",
+    "controller_instance_names",
+    "controller_mig_id",
+    "controller_mig_name",
+    "instructions",
+    "munge_deprecation_warning",
+    "slurm_bucket",
+    "slurm_bucket_dir",
+    "slurm_bucket_name",
+    "slurm_bucket_path",
+    "slurm_cluster_name",
+    "slurm_control_host_port",
+    "slurm_controller_instance",
+    "slurm_login_instances"
+  ],
+  "default_ignores": {
+    "google_compute_instance_group_manager": [
+      "target_size"
+    ],
+    "google_compute_region_instance_group_manager": [
+      "target_size"
+    ]
+  }
+}

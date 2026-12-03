@@ -1,0 +1,129 @@
+{
+  "module": "community/modules/compute/schedmd-slurm-gcp-v6-partition",
+  "kind": "terraform",
+  "required_apis": [],
+  "gcloud_enable_command": "",
+  "snippet": "- id: schedmd_slurm_gcp_v6_partition\n  source: community/modules/compute/schedmd-slurm-gcp-v6-partition\n  settings:\n    partition_name: \u003cpartition_name\u003e",
+  "auto_injected_inputs": null,
+  "required_inputs": [
+    {
+      "name": "partition_name",
+      "type": "string",
+      "description": "The name of the slurm partition.",
+      "validations": [
+        "Variable 'partition_name' must be a match of regex '^[a-z](?:[a-z0-9-]*)$'.",
+        "'partition_name' must start with a lowercase letter and can only contain lowercase letters, numbers, and hyphens."
+      ],
+      "constraints": {
+        "pattern": "^[a-z](?:[a-z0-9-]*)$",
+        "sources": [
+          "metadata",
+          "terraform"
+        ]
+      }
+    }
+  ],
+  "optional_inputs": [
+    {
+      "name": "exclusive",
+      "type": "bool",
+      "default": "true",
+      "description": "Exclusive job access to nodes. When set to true nodes execute single job and are deleted after job exits. If set to false, multiple jobs can be scheduled on one node."
+    },
+    {
+      "name": "is_default",
+      "type": "bool",
+      "default": "false",
+      "description": "Sets this partition as the default partition by updating the partition_conf. If \"Default\" is already set in partition_conf, this variable will have no effect."
+    },
+    {
+      "name": "nodeset",
+      "type": "list(object({advanced_machine_features=object({enable_nested_virtualization=optional(bool), enable_uefi_networking=optional(bool), performance_monitoring_unit=optional(string), threads_per_core=optional(number), turbo_mode=optional(string), visible_core_count=optional(number)}), dws_flex=object({enabled=bool, max_run_duration=number, use_bulk_insert=bool, use_job_duration=bool}), future_reservation=string, instance_properties_json=string, nodeset_name=string, subnetwork_self_link=string, zone_policy_allow=set(string), zone_policy_deny=set(string), zone_target_shape=string, accelerator_topology=optional(string), access_config=optional(list(object({nat_ip=string, network_tier=string}))), additional_disks=optional(list(object({auto_delete=optional(bool), boot=optional(bool), device_name=optional(string), disk_labels=optional(map(string)), disk_name=optional(string), disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), disk_resource_manager_tags=optional(map(string)), disk_size_gb=optional(number), disk_storage_pool=optional(string), disk_type=optional(string)}))), additional_networks=optional(list(object({access_config=optional(list(object({nat_ip=string, network_tier=string}))), alias_ip_range=optional(list(object({ip_cidr_range=string, subnetwork_range_name=string}))), ipv6_access_config=optional(list(object({network_tier=string}))), network=optional(string), network_attachment=optional(string), network_ip=optional(string), nic_type=optional(string), queue_count=optional(number), stack_type=optional(string), subnetwork=optional(string), subnetwork_project=optional(string)}))), bandwidth_tier=optional(string), can_ip_forward=optional(bool), confidential_instance_type=optional(string), disk_auto_delete=optional(bool), disk_encryption_key=optional(string), disk_encryption_key_service_account=optional(string), disk_labels=optional(map(string)), disk_provisioned_iops=optional(number), disk_provisioned_throughput=optional(number), disk_resource_manager_tags=optional(map(string)), disk_size_gb=optional(number), disk_storage_pool=optional(string), disk_type=optional(string), enable_confidential_vm=optional(bool), enable_maintenance_reservation=optional(bool), enable_opportunistic_maintenance=optional(bool), enable_oslogin=optional(bool), enable_placement=optional(bool), enable_shielded_vm=optional(bool), gpu=optional(object({count=number, type=string})), instance_flexibility_policy=optional(object({instance_selections=list(object({machine_types=set(string), name=optional(string), rank=optional(number)}))})), labels=optional(map(string)), machine_type=optional(string), maintenance_interval=optional(string), metadata=optional(map(string)), min_cpu_platform=optional(string), network_storage=optional(list(object({fs_type=string, local_mount=string, mount_options=string, remote_mount=string, server_ip=string, client_install_runner=optional(map(string)), local_mount_owner=optional(string), local_mount_permissions=optional(string), mount_runner=optional(map(string))}))), network_tier=optional(string), node_conf=optional(map(string)), node_count_dynamic_max=optional(number), node_count_static=optional(number), on_host_maintenance=optional(string), placement_max_distance=optional(number), preemptible=optional(bool), provisioning_engine=optional(string), region=optional(string), reservation_name=optional(string), resource_manager_tags=optional(map(string)), service_account=optional(object({email=optional(string), scopes=optional(list(string))})), shielded_instance_config=optional(object({enable_integrity_monitoring=optional(bool), enable_secure_boot=optional(bool), enable_vtpm=optional(bool)})), source_image=optional(string), source_image_family=optional(string), source_image_project=optional(string), spot=optional(bool), startup_script=optional(list(object({content=string, filename=string}))), tags=optional(list(string)), termination_action=optional(string)}))",
+      "default": "[]",
+      "description": "A list of nodesets. For type definition see community/modules/scheduler/schedmd-slurm-gcp-v6-controller/variables.tf::nodeset",
+      "validations": [
+        "All nodesets must have a unique name.",
+        "In var.nodeset[*].additional_networks, you must specify at least one of 'network', 'subnetwork', or 'network_attachment'. When 'network_attachment' is set, you cannot specify 'network', 'subnetwork', 'subnetwork_project', 'access_config', 'ipv6_access_config', or 'alias_ip_range'.",
+        "In var.nodeset[*].additional_networks, 'network_attachment' must be the full resource URI: projects/{project}/regions/{region}/networkAttachments/{name}.",
+        "A partition must contain exactly one type of nodeset (nodeset or nodeset_dyn)"
+      ]
+    },
+    {
+      "name": "nodeset_dyn",
+      "type": "list(object({nodeset_feature=string, nodeset_name=string, subnetwork_self_link=optional(string)}))",
+      "default": "[]",
+      "description": "Defines dynamic nodesets, as a list.",
+      "validations": [
+        "All dynamic nodesets must have a unique name.",
+        "A partition must contain exactly one type of nodeset (nodeset or nodeset_dyn)"
+      ]
+    },
+    {
+      "name": "partition_conf",
+      "type": "map(string)",
+      "default": "{}",
+      "description": "Slurm partition configuration as a map. See https://slurm.schedmd.com/slurm.conf.html#SECTION_PARTITION-CONFIGURATION"
+    },
+    {
+      "name": "resume_timeout",
+      "type": "number",
+      "description": "Maximum time permitted (in seconds) between when a node resume request is issued and when the node is actually available for use. If null is given, then a smart default will be chosen depending on nodesets in partition. This sets 'ResumeTimeout' in partition_conf. See https://slurm.schedmd.com/slurm.conf.html#OPT_ResumeTimeout_1 for details.",
+      "validations": [
+        "Value must be \u003e 0 and \u003c 65536"
+      ],
+      "constraints": {
+        "min": 0,
+        "min_exclusive": true,
+        "max": 65536,
+        "max_exclusive": true,
+        "allow_null": true,
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "suspend_time",
+      "type": "number",
+      "default": "300",
+      "description": "Nodes which remain idle or down for this number of seconds will be placed into power save mode by SuspendProgram. This sets 'SuspendTime' in partition_conf. See https://slurm.schedmd.com/slurm.conf.html#OPT_SuspendTime_1 for details. NOTE: use value -1 to exclude partition from suspend. NOTE 2: if `var.exclusive` is set to true (default), nodes are deleted immediately after job finishes.",
+      "validations": [
+        "Value must be \u003e= -1."
+      ],
+      "constraints": {
+        "min": -1,
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "suspend_timeout",
+      "type": "number",
+      "description": "Maximum time permitted (in seconds) between when a node suspend request is issued and when the node is shutdown. If null is given, then a smart default will be chosen depending on nodesets in partition. This sets 'SuspendTimeout' in partition_conf. See https://slurm.schedmd.com/slurm.conf.html#OPT_SuspendTimeout_1 for details.",
+      "validations": [
+        "Value must be \u003e 0."
+      ],
+      "constraints": {
+        "min": 0,
+        "min_exclusive": true,
+        "allow_null": true,
+        "sources": [
+          "terraform"
+        ]
+      }
+    }
+  ],
+  "deprecated_inputs": [
+    {
+      "name": "network_storage",
+      "type": "list(object({client_install_runner=map(string), fs_type=string, local_mount=string, mount_options=string, mount_runner=map(string), remote_mount=string, server_ip=string, local_mount_owner=optional(string), local_mount_permissions=optional(string)}))",
+      "description": "network_storage in partition module is deprecated and should not be set. To add network storage to compute nodes, use network_storage of nodeset module instead."
+    }
+  ],
+  "outputs": [
+    "nodeset",
+    "nodeset_dyn",
+    "partitions"
+  ]
+}

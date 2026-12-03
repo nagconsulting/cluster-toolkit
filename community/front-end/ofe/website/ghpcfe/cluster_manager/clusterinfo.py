@@ -35,7 +35,7 @@ from website.settings import SITE_NAME
 from . import c2
 from . import cloud_info
 from . import utils
-from .desktop_gateway import DesktopGatewayInfo
+from . import iap_gateway
 
 from .. import grafana
 from ..models import Cluster, ApplicationInstallationLocation, ComputeInstance, ContainerRegistry
@@ -108,7 +108,7 @@ class ClusterInfo:
             self.update()
             self._run_ghpc()
             self._deploy_cluster()
-            self._sync_desktop_gateway()
+            self._sync_iap_gateway()
 
             dash = grafana.create_cluster_dashboard(self.cluster)
             self.cluster.grafana_dashboard_url = dash.get("url", "")
@@ -136,11 +136,11 @@ class ClusterInfo:
             # Desktops may be added or removed. The gateway cannot route to a
             # backend service before it exists, and one it routes to cannot be
             # deleted, so stop routing to this cluster across the deploy.
-            self._sync_desktop_gateway(exclude_self=True)
+            self._sync_iap_gateway(exclude_self=True)
             self.update()
             self._run_ghpc()
             self._deploy_cluster()
-            self._sync_desktop_gateway()
+            self._sync_iap_gateway()
             self.cluster.status = "r"
             self.cluster.cloud_state = "m"
             self.cluster.save()
@@ -326,30 +326,27 @@ class ClusterInfo:
         use_lines = [f"{indent}- {item}" for item in use_list]
         return "\n".join(use_lines)
 
-    def _sync_desktop_gateway(self, exclude_self=False):
-        """Route the gateway to this cluster's desktops, or stop routing."""
-        gateway = DesktopGatewayInfo.for_cluster(self.cluster)
-        if gateway is None:
-            if self.cluster.desktop_targets():
-                logger.warning(
-                    "Cluster %s has desktops but no ready desktop gateway in "
-                    "project %s; they are reachable only over SSH",
-                    self.cluster.name,
-                    self.cluster.project_id,
-                )
-            return
+    def _sync_iap_gateway(self, exclude_self=False):
+        """Route the project's IAP gateway to this cluster's desktops, or
+        stop routing to them."""
+        project_id = self.cluster.project_id
         if exclude_self:
             # Must succeed: what follows deletes backend services, which fails
             # while the gateway still routes to them.
-            gateway.sync(exclude=self.cluster)
+            iap_gateway.sync_project(project_id, exclude=self.cluster)
             return
         try:
-            gateway.sync()
+            if not iap_gateway.sync_project(project_id) and self.cluster.desktop_targets():
+                logger.warning(
+                    "Cluster %s has desktops but no ready IAP gateway in "
+                    "project %s; they are reachable only over SSH",
+                    self.cluster.name, project_id,
+                )
         except Exception:  # pylint: disable=broad-except
             # The cluster itself is up; its desktops are still reachable over
             # SSH, and the gateway page shows the failure.
             logger.exception(
-                "Could not route the desktop gateway to cluster %s",
+                "Could not route the IAP gateway to cluster %s",
                 self.cluster.name,
             )
 
@@ -878,7 +875,7 @@ class ClusterInfo:
 
             # Its backend services cannot be deleted while the gateway's URL
             # map still routes to them.
-            self._sync_desktop_gateway(exclude_self=True)
+            self._sync_iap_gateway(exclude_self=True)
 
             utils.run_gcluster(
                 self.cluster_dir, "destroy", self._gcluster_deploy_dir(),

@@ -22,7 +22,6 @@ from django.contrib.auth.forms import (
 )
 from django.db.models import Q
 from django.forms import ValidationError
-from django.utils.safestring import mark_safe
 
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Field, Submit, Div, Hidden
@@ -811,8 +810,8 @@ class BenchmarkForm(forms.ModelForm):
         }
 
 
-class DesktopGatewayForm(forms.ModelForm):
-    """A project's remote desktop gateway: one per project."""
+class IAPGatewayForm(forms.ModelForm):
+    """A project's IAP gateway: one per project."""
 
     address = forms.ChoiceField(
         widget=forms.Select(attrs={"class": "form-control"}),
@@ -835,7 +834,7 @@ class DesktopGatewayForm(forms.ModelForm):
         ]
 
     class Meta:
-        model = DesktopGateway
+        model = IAPGateway
 
         fields = ("cloud_credential", "domain", "address")
 
@@ -844,7 +843,7 @@ class DesktopGatewayForm(forms.ModelForm):
                 attrs={"class": "form-control", "disabled": True}
             ),
             "domain": forms.TextInput(
-                attrs={"class": "form-control", "placeholder": "desktops.example.com"}
+                attrs={"class": "form-control", "placeholder": "apps.example.com"}
             ),
         }
 
@@ -853,12 +852,12 @@ class DesktopGatewayForm(forms.ModelForm):
         credential = cleaned_data.get("cloud_credential")
         if credential:
             project_id = json.loads(credential.detail).get("project_id")
-            existing = DesktopGateway.objects.exclude(status="d").exclude(
+            existing = IAPGateway.objects.exclude(status="d").exclude(
                 pk=self.instance.pk
             )
             if any(gateway.project_id == project_id for gateway in existing):
                 raise ValidationError(
-                    f"Project {project_id} already has a desktop gateway."
+                    f"Project {project_id} already has an IAP gateway."
                 )
         return cleaned_data
 

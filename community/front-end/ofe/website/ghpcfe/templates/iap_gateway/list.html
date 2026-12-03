@@ -23,11 +23,11 @@
 {% endblock %}
 
 {% block content %}
-  <h2>Remote Desktop Gateways</h2>
-  <p>A gateway publishes every cluster desktop in its project at
-    <code>https://&lt;cluster&gt;-&lt;login|viz&gt;.&lt;domain&gt;</code>, behind
-    Identity-Aware Proxy. Users sign in with Google, and each also needs the
-    OS Login role (<code>roles/compute.osLogin</code>) in the project.</p>
+  <h2>IAP Gateways</h2>
+  <p>A gateway publishes its project's web apps, such as cluster remote desktops,
+    each at <code>https://&lt;name&gt;.&lt;domain&gt;</code> behind Identity-Aware Proxy.
+    Users sign in with Google. A desktop user also needs the OS Login role
+    (<code>roles/compute.osLogin</code>) in the project.</p>
 
   {% if gateways %}
   <div class="table-responsive" style="min-height:20em;">
@@ -68,16 +68,16 @@
             </button>
             <div class="dropdown-menu" aria-labelledby="dropdownMenuButton{{ gateway.id }}">
               {% if gateway.status in "ne" %}
-              <a class="dropdown-item" href="{% url 'backend-desktop-gateway-deploy' gateway.id %}">Deploy</a>
+              <a class="dropdown-item" href="{% url 'backend-iap-gateway-deploy' gateway.id %}">Deploy</a>
               {% endif %}
               {% if gateway.status in "re" %}
-              <a class="dropdown-item" href="{% url 'desktop-gateway-destroy' gateway.id %}">Destroy</a>
+              <a class="dropdown-item" href="{% url 'iap-gateway-destroy' gateway.id %}">Destroy</a>
               {% endif %}
               {% if gateway.status in "nd" %}
-              <a class="dropdown-item" href="{% url 'desktop-gateway-delete' gateway.id %}">Delete</a>
+              <a class="dropdown-item" href="{% url 'iap-gateway-delete' gateway.id %}">Delete</a>
               {% endif %}
               {% if gateway.status != "n" %}
-              <a class="dropdown-item" href="{% url 'desktop-gateway-log' gateway.id %}" target="_blank" rel="noopener">Log</a>
+              <a class="dropdown-item" href="{% url 'iap-gateway-log' gateway.id %}" target="_blank" rel="noopener">Log</a>
               {% endif %}
             </div>
           </div>
@@ -90,12 +90,22 @@
 
   {% for item in gateways %}{% with gateway=item.gateway %}{% if gateway.status != "d" %}
   <h4>{{ gateway.domain }}</h4>
-  <p><b>DNS records</b> to create in the domain's DNS zone:</p>
+  <p><b>DNS records</b> to create in the domain's DNS zone:
+    {% if gateway.status in "ru" %}
+    <a href="?check={{ gateway.id }}" class="btn btn-sm btn-outline-secondary ml-2">{% if item.dns_checked %}Check again{% else %}Check DNS{% endif %}</a>
+    {% endif %}</p>
   <table class="table table-sm">
-    <thead><tr><th>Name</th><th>Type</th><th>Data</th></tr></thead>
+    <thead><tr><th>Name</th><th>Type</th><th>Data</th>{% if item.dns_checked %}<th>Public DNS</th>{% endif %}</tr></thead>
     <tbody>
-    {% for record in gateway.dns_records %}
-      <tr><td><code>{{ record.name }}</code></td><td>{{ record.type }}</td><td><code>{{ record.data }}</code></td></tr>
+    {% for record in item.records %}
+      <tr><td><code>{{ record.name }}</code></td><td>{{ record.type }}</td><td><code>{{ record.data }}</code></td>
+      {% if item.dns_checked %}<td>
+        {% if record.state == "ok" %}<span class="badge badge-success">Resolves</span>
+        {% elif record.state == "outdated" %}<span class="badge badge-danger">Outdated</span>
+          <small>currently <code>{{ record.found|join:", " }}</code></small>
+        {% elif record.state == "missing" %}<span class="badge badge-warning">Not found yet</span>
+        {% else %}<span class="badge badge-secondary">Could not check</span>{% endif %}
+      </td>{% endif %}</tr>
     {% endfor %}
     {% if not gateway.certificate_dns_record %}
       <tr><td colspan="3" class="text-muted">The certificate's record appears here once the gateway is deployed.</td></tr>
@@ -106,20 +116,19 @@
   <p><b>Certificate:</b> {{ item.certificate|title }}{% if item.certificate == "PROVISIONING" %}
     <small class="text-muted">&mdash; issued once both records resolve, which can take a while.</small>{% endif %}</p>
   {% endif %}
-  <p><b>Desktops:</b>
+  <p><b>Routes:</b>
   {% for route in item.routes %}
-    <br><a href="{% url 'cluster-detail' route.cluster.id %}">{{ route.cluster.name }}</a>
-    ({% if route.target == "login" %}login node{% else %}visualization{% endif %}):
+    <br><a href="{{ route.link }}">{{ route.title }}</a>:
     <a href="{{ route.url }}" target="_blank" rel="noopener">{{ route.host }}</a>
   {% empty %}
-    none yet. Turn on <i>Remote Desktops</i> in a cluster's settings.
+    none yet. For a desktop, turn on <i>Remote Desktops</i> in a cluster's settings.
   {% endfor %}
   </p>
   {% endif %}{% endwith %}{% endfor %}
   {% else %}
-    <p>There are no desktop gateways yet.</p>
+    <p>There are no IAP gateways yet.</p>
   {% endif %}
 
   <br/>
-  <a href="{% url 'desktop-gateway-create' %}" class="btn btn-primary">Add desktop gateway</a>
+  <a href="{% url 'iap-gateway-create' %}" class="btn btn-primary">Add IAP gateway</a>
 {% endblock %}

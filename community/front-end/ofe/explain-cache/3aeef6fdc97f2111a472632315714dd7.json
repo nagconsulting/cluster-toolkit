@@ -1,0 +1,285 @@
+{
+  "module": "community/modules/remote-desktop/novnc-desktop",
+  "kind": "terraform",
+  "required_apis": [
+    "compute.googleapis.com",
+    "storage.googleapis.com"
+  ],
+  "gcloud_enable_command": "gcloud services enable compute.googleapis.com storage.googleapis.com",
+  "snippet": "- id: novnc_desktop\n  source: community/modules/remote-desktop/novnc-desktop",
+  "auto_injected_inputs": [
+    {
+      "inputs": [
+        "deployment_name",
+        "labels",
+        "project_id",
+        "region",
+        "zone"
+      ],
+      "source": "from top-level vars"
+    }
+  ],
+  "optional_inputs": [
+    {
+      "name": "add_deployment_name_before_prefix",
+      "type": "bool",
+      "default": "true",
+      "description": "If true, names are prefixed with deployment_name for uniqueness."
+    },
+    {
+      "name": "auto_delete_boot_disk",
+      "type": "bool",
+      "default": "true",
+      "description": "Controls if boot disk should be auto-deleted when instance is deleted."
+    },
+    {
+      "name": "bandwidth_tier",
+      "type": "string",
+      "default": "\"not_enabled\"",
+      "description": "Bandwidth tier to use for the instance."
+    },
+    {
+      "name": "disk_size_gb",
+      "type": "number",
+      "default": "100",
+      "description": "Size of disk for instances."
+    },
+    {
+      "name": "disk_type",
+      "type": "string",
+      "default": "\"pd-balanced\"",
+      "description": "Disk type for instances."
+    },
+    {
+      "name": "enable_gpu_acceleration",
+      "type": "bool",
+      "default": "false",
+      "description": "Use hardware OpenGL for desktop sessions. Requires an instance_image with an NVIDIA driver and a GPU on the machine type. See the novnc-runtime module."
+    },
+    {
+      "name": "enable_oslogin",
+      "type": "string",
+      "default": "\"ENABLE\"",
+      "description": "Enable or Disable OS Login with ENABLE or DISABLE."
+    },
+    {
+      "name": "enable_public_ips",
+      "type": "bool",
+      "default": "false",
+      "description": "If true, instances receive public IPs."
+    },
+    {
+      "name": "guest_accelerator",
+      "type": "list(object({count=number, type=string}))",
+      "default": "[]",
+      "description": "List of the type and count of accelerator cards attached to the instance."
+    },
+    {
+      "name": "iap_backend_service",
+      "type": "string",
+      "description": "Name of the backend service through which an HTTPS load balancer with Identity-Aware Proxy reaches this host, such as one created by the iap-backend-service module. When set, the broker also serves the load balancer on TCP iap_listen_port, as whichever user IAP names. The instance service account needs compute.backendServices.get. Leave null to serve desktops only over an SSH tunnel."
+    },
+    {
+      "name": "iap_listen_port",
+      "type": "number",
+      "default": "80",
+      "description": "TCP port the broker serves the load balancer on. Only used when iap_backend_service is set. Must be below 1024, so that only root can bind it."
+    },
+    {
+      "name": "install_root",
+      "type": "string",
+      "default": "\"/opt/ghpc-remote-desktop\"",
+      "description": "Directory under which noVNC assets are installed."
+    },
+    {
+      "name": "instance_count",
+      "type": "number",
+      "default": "1",
+      "description": "Number of instances."
+    },
+    {
+      "name": "instance_image",
+      "type": "map(string)",
+      "default": "{\"family\":\"aci-cpu-rocky-linux-9-amd64\",\"project\":\"advanced-compute-images\"}",
+      "description": "Image used to build the noVNC desktop node. Expected fields: name: The name of the image. Mutually exclusive with family. family: The image family to use. Mutually exclusive with name. project: The project where the image is hosted.",
+      "validations": [
+        "In 'instance_image', at most one of the \"family\" or \"name\" fields can be set."
+      ]
+    },
+    {
+      "name": "machine_type",
+      "type": "string",
+      "default": "\"e2-standard-4\"",
+      "description": "Machine type to use for desktop instance creation."
+    },
+    {
+      "name": "max_user_sessions",
+      "type": "number",
+      "default": "32",
+      "description": "Maximum number of concurrent per-user desktop sessions the desktop host will support."
+    },
+    {
+      "name": "metadata",
+      "type": "map(string)",
+      "default": "{}",
+      "description": "Metadata provided as a map."
+    },
+    {
+      "name": "name_prefix",
+      "type": "string",
+      "default": "\"desktop\"",
+      "description": "Optional name prefix for VM resources."
+    },
+    {
+      "name": "network_interfaces",
+      "type": "list(object({access_config=list(object({nat_ip=string, network_tier=string, public_ptr_domain_name=string})), alias_ip_range=list(object({ip_cidr_range=string, subnetwork_range_name=string})), ipv6_access_config=list(object({network_tier=string, public_ptr_domain_name=string})), network=string, network_ip=string, nic_type=string, queue_count=number, stack_type=string, subnetwork=string, subnetwork_project=string}))",
+      "default": "[]",
+      "description": "Explicit network interfaces. If set, network_self_link and subnetwork_self_link are ignored by the VM module."
+    },
+    {
+      "name": "network_self_link",
+      "type": "string",
+      "default": "\"default\"",
+      "description": "The self link of the network to attach the VM."
+    },
+    {
+      "name": "network_storage",
+      "type": "list(object({client_install_runner=map(string), fs_type=string, local_mount=string, mount_options=string, mount_runner=map(string), remote_mount=string, server_ip=string}))",
+      "default": "[]",
+      "description": "An array of network attached storage mounts to be configured."
+    },
+    {
+      "name": "novnc_version",
+      "type": "string",
+      "default": "\"1.7.0\"",
+      "description": "noVNC release version to install."
+    },
+    {
+      "name": "on_host_maintenance",
+      "type": "string",
+      "default": "\"MIGRATE\"",
+      "description": "Describes maintenance behavior for the instance.",
+      "validations": [
+        "Allowed values for on_host_maintenance are 'MIGRATE' or 'TERMINATE'."
+      ],
+      "constraints": {
+        "allowed_values": [
+          "MIGRATE",
+          "TERMINATE"
+        ],
+        "sources": [
+          "metadata"
+        ]
+      }
+    },
+    {
+      "name": "service_account_email",
+      "type": "string",
+      "description": "Service account e-mail address to attach to the VM."
+    },
+    {
+      "name": "service_account_scopes",
+      "type": "set(string)",
+      "default": "[\"https://www.googleapis.com/auth/cloud-platform\"]",
+      "description": "Scopes to attach to the VM service account."
+    },
+    {
+      "name": "session_idle_timeout_seconds",
+      "type": "number",
+      "default": "43200",
+      "description": "Idle timeout after which a per-user desktop session is cleaned up. Set to 0 to keep idle sessions; a session whose desktop has exited is still cleaned up."
+    },
+    {
+      "name": "session_resolution",
+      "type": "string",
+      "default": "\"1920x1080\"",
+      "description": "Desktop resolution used for each per-user XFCE session."
+    },
+    {
+      "name": "slurm_auth_mode",
+      "type": "string",
+      "default": "\"none\"",
+      "description": "Optional Slurm authentication mode forwarded to novnc-runtime: none, munge, native, or auto.",
+      "validations": [
+        "Allowed values for slurm_auth_mode are 'none', 'munge', 'native', or 'auto'."
+      ],
+      "constraints": {
+        "allowed_values": [
+          "none",
+          "munge",
+          "native",
+          "auto"
+        ],
+        "case_insensitive": true,
+        "sources": [
+          "metadata"
+        ]
+      }
+    },
+    {
+      "name": "spot",
+      "type": "bool",
+      "default": "false",
+      "description": "Provision VMs using discounted Spot pricing."
+    },
+    {
+      "name": "startup_script",
+      "type": "string",
+      "description": "Optional additional startup script prepended before the desktop runtime setup."
+    },
+    {
+      "name": "subnetwork_self_link",
+      "type": "string",
+      "description": "The self link of the subnetwork to attach the VM."
+    },
+    {
+      "name": "tags",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "Network tags applied to the VM."
+    },
+    {
+      "name": "threads_per_core",
+      "type": "number",
+      "default": "2",
+      "description": "Sets the number of threads per physical core."
+    },
+    {
+      "name": "vnc_backend",
+      "type": "string",
+      "default": "\"tigervnc\"",
+      "description": "VNC server backend used for per-user desktop sessions: tigervnc or turbovnc.",
+      "validations": [
+        "vnc_backend must be one of: tigervnc, turbovnc.",
+        "Allowed values for vnc_backend are 'tigervnc' or 'turbovnc'."
+      ],
+      "constraints": {
+        "allowed_values": [
+          "tigervnc",
+          "turbovnc"
+        ],
+        "case_insensitive": true,
+        "sources": [
+          "metadata"
+        ]
+      }
+    },
+    {
+      "name": "vnc_display_number",
+      "type": "number",
+      "default": "50",
+      "description": "First X display number reserved for per-user VNC sessions. Starts high to stay clear of users' own X servers on a shared host."
+    }
+  ],
+  "outputs": [
+    "broker_socket_path",
+    "external_ip",
+    "iap_listen_port",
+    "iap_tunnel_command",
+    "instance_name",
+    "internal_ip",
+    "network_endpoints",
+    "startup_script",
+    "vnc_backend"
+  ]
+}

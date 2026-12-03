@@ -833,14 +833,14 @@ class Cluster(CloudResource):
         default=False,
         help_text=(
             "Serve a browser desktop on the login node, through the "
-            "project's remote desktop gateway."
+            "project's IAP gateway."
         ),
     )
     viz_desktop = models.BooleanField(
         default=False,
         help_text=(
             "Add a dedicated visualization desktop VM, served through the "
-            "project's remote desktop gateway."
+            "project's IAP gateway."
         ),
     )
     viz_desktop_instance_type = models.CharField(
@@ -858,26 +858,22 @@ class Cluster(CloudResource):
             targets.append("viz")
         return targets
 
+    def desktop_name(self, target):
+        """A desktop's hostname label under the IAP gateway's domain."""
+        return f"{self.cloud_id}-{target}"
+
     def desktop_backend_name(self, target):
         """Backend service a desktop is reached through. The desktop's broker
         looks it up by this name, and the gateway routes a hostname to it."""
         return f"{self.cloud_id}-{target}-desktop"
 
-    def desktop_gateway(self):
-        """The deployed remote desktop gateway in this cluster's project, if
-        any. "u" is a gateway mid-sync for another cluster: still usable."""
-        for gateway in DesktopGateway.objects.filter(status__in=("r", "u")):
-            if gateway.project_id == self.project_id:
-                return gateway
-        return None
-
     def desktop_urls(self):
         """[(target, url)] for each desktop, once a gateway can route to it."""
-        gateway = self.desktop_gateway()
+        gateway = IAPGateway.for_project(self.project_id)
         if not gateway:
             return []
         return [
-            (target, f"https://{gateway.hostname(self, target)}/vnc.html")
+            (target, f"https://{gateway.hostname(self.desktop_name(target))}/vnc.html")
             for target in self.desktop_targets()
         ]
 
@@ -911,26 +907,26 @@ class Cluster(CloudResource):
         return f"Cluster '{self.name}'"
 
 
-class DesktopGateway(CloudResource):
+class IAPGateway(CloudResource):
     """The HTTPS load balancer behind Identity-Aware Proxy that publishes a
-    project's cluster remote desktops, each at <cloud_id>-<target>.<domain>.
+    project's web apps, such as cluster remote desktops, each at
+    <name>.<domain> (cluster_manager.iap_gateway.ROUTE_SOURCES).
 
     Created once per project. Its wildcard certificate is authorised by a DNS
     record, so it outlives the load balancer, which only exists while some
-    cluster has a desktop to route to.
+    app has a route.
     """
 
     domain = models.CharField(
         max_length=200,
         help_text=(
-            "DNS domain desktops are published under, at any depth, such as "
-            "desktops.example.com. Each desktop gets a hostname directly "
-            "under it."
+            "DNS domain apps are published under, at any depth, such as "
+            "apps.example.com. Each app gets a hostname directly under it."
         ),
         validators=[
             RegexValidator(
                 r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$",
-                "Enter a lowercase DNS domain, such as desktops.example.com",
+                "Enter a lowercase DNS domain, such as apps.example.com",
             )
         ],
     )
@@ -946,7 +942,7 @@ class DesktopGateway(CloudResource):
         ("n", "Configured, not yet deployed"),
         ("c", "Creating certificate"),
         ("r", "Ready"),
-        ("u", "Updating desktop routes"),
+        ("u", "Updating routes"),
         ("t", "Destroying"),
         ("e", "Deployment failed"),
         ("d", "Destroyed"),
@@ -965,12 +961,21 @@ class DesktopGateway(CloudResource):
         default=False,
         help_text=(
             "Whether the load balancer group may have resources: it is "
-            "destroyed while no cluster has a desktop to route to."
+            "destroyed while no app has a route."
         ),
     )
 
-    def hostname(self, cluster, target):
-        return f"{cluster.cloud_id}-{target}.{self.domain}"
+    @classmethod
+    def for_project(cls, project_id):
+        """The project's deployed gateway, if any. "u" is a gateway mid-sync
+        for another app: still usable."""
+        for gateway in cls.objects.filter(status__in=("r", "u")):
+            if gateway.project_id == project_id:
+                return gateway
+        return None
+
+    def hostname(self, name):
+        return f"{name}.{self.domain}"
 
     def dns_records(self):
         """The records an administrator creates for the gateway to work."""
@@ -980,7 +985,7 @@ class DesktopGateway(CloudResource):
         return records
 
     def __str__(self):
-        return f"Desktop gateway '{self.domain}'"
+        return f"IAP gateway '{self.domain}'"
 
 
 class ComputeInstance(CloudResource):

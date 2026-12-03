@@ -626,7 +626,7 @@ for r in json.load(open(sys.argv[1])).get("resources", []):
 #
 # Deploy the Terraform state bucket
 #  - A separate Terraform root from tf/, applied first. It holds the state of
-#    every cluster, filesystem, network, image and desktop gateway the FrontEnd
+#    every cluster, filesystem, network, image and IAP gateway the FrontEnd
 #    provisions; if that state were lost, Terraform could no longer destroy
 #    them and they would keep running and billing. So teardown.sh keeps it
 #    unless given --delete-state-bucket, and then only if it is empty.

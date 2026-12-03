@@ -1,0 +1,273 @@
+{
+  "module": "modules/packer/custom-image",
+  "kind": "packer",
+  "required_apis": [
+    "compute.googleapis.com",
+    "logging.googleapis.com",
+    "storage.googleapis.com"
+  ],
+  "gcloud_enable_command": "gcloud services enable compute.googleapis.com logging.googleapis.com storage.googleapis.com",
+  "snippet": "- id: custom_image\n  source: modules/packer/custom-image\n  kind: packer\n  use: [vpc]",
+  "auto_injected_inputs": [
+    {
+      "inputs": [
+        "subnetwork_name"
+      ],
+      "source": "from use: [vpc] (alternatives: pre-existing-subnetwork, pre-existing-vpc)"
+    },
+    {
+      "inputs": [
+        "deployment_name",
+        "labels",
+        "project_id",
+        "region",
+        "zone"
+      ],
+      "source": "from top-level vars"
+    }
+  ],
+  "optional_inputs": [
+    {
+      "name": "accelerator_count",
+      "type": "number",
+      "description": "Number of accelerator cards to attach to the VM; not necessary for families that always include GPUs (A2)."
+    },
+    {
+      "name": "accelerator_type",
+      "type": "string",
+      "description": "Type of accelerator cards to attach to the VM; not necessary for families that always include GPUs (A2)."
+    },
+    {
+      "name": "address",
+      "type": "string",
+      "description": "The name of a pre-allocated static external IP address. If specified, omit_external_ip must be set to false."
+    },
+    {
+      "name": "ansible_playbooks",
+      "type": "list(object({extra_arguments=list(string), galaxy_file=string, playbook_file=string}))",
+      "default": "[]",
+      "description": "A list of Ansible playbook configurations that will be uploaded to customize the VM image"
+    },
+    {
+      "name": "communicator",
+      "type": "string",
+      "description": "Communicator to use for provisioners that require access to VM (\"ssh\" or \"winrm\")",
+      "validations": [
+        "Set var.communicator to \"ssh\", \"winrm\", or null."
+      ],
+      "constraints": {
+        "allowed_values": [
+          "ssh",
+          "winrm"
+        ],
+        "allow_null": true,
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "compute_endpoint_version",
+      "type": "string",
+      "description": "Custom Google Compute API endpoint version."
+    },
+    {
+      "name": "disk_size",
+      "type": "number",
+      "description": "Size of disk image in GB. If unset, the disk is sized to match the source image."
+    },
+    {
+      "name": "disk_type",
+      "type": "string",
+      "default": "\"pd-balanced\"",
+      "description": "Type of persistent disk to provision"
+    },
+    {
+      "name": "enable_shielded_vm",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable the Shielded VM configuration (var.shielded_instance_config)."
+    },
+    {
+      "name": "gcloud_path_override",
+      "type": "string",
+      "default": "\"\"",
+      "description": "Path to the directory containing the gcloud binary to use as an override for local execution."
+    },
+    {
+      "name": "image_encryption_key",
+      "type": "string",
+      "description": "The full resource name of a Cloud KMS CryptoKey used to encrypt the produced image (CMEK). The Compute Engine service agent must hold roles/cloudkms.cryptoKeyEncrypterDecrypter on the key."
+    },
+    {
+      "name": "image_family",
+      "type": "string",
+      "description": "The family name of the image to be built. Defaults to `deployment_name`"
+    },
+    {
+      "name": "image_licenses",
+      "type": "list(string)",
+      "default": "[\"projects/click-to-deploy-images/global/licenses/hpc-toolkit-vm-image\"]",
+      "description": "List of licenses to apply to the image"
+    },
+    {
+      "name": "image_name",
+      "type": "string",
+      "description": "The name of the image to be built. If not supplied, it will be set to image_family-$ISO_TIMESTAMP"
+    },
+    {
+      "name": "image_storage_locations",
+      "type": "list(string)",
+      "description": "Storage location, either regional or multi-regional, where snapshot content is to be stored and only accepts 1 value. See https://developer.hashicorp.com/packer/plugins/builders/googlecompute#image_storage_locations"
+    },
+    {
+      "name": "machine_type",
+      "type": "string",
+      "default": "\"n2-standard-4\"",
+      "description": "VM machine type on which to build new image"
+    },
+    {
+      "name": "manifest_file",
+      "type": "string",
+      "default": "\"packer-manifest.json\"",
+      "description": "File to which to write Packer build manifest"
+    },
+    {
+      "name": "metadata",
+      "type": "map(string)",
+      "default": "{}",
+      "description": "Instance metadata for the builder VM (use var.startup_script or var.startup_script_file to set startup-script metadata)"
+    },
+    {
+      "name": "network_ip",
+      "type": "string",
+      "description": "The network IP address reserved to use for the launched instance"
+    },
+    {
+      "name": "network_project_id",
+      "type": "string",
+      "description": "Project ID of Shared VPC network"
+    },
+    {
+      "name": "omit_external_ip",
+      "type": "bool",
+      "default": "true",
+      "description": "Provision the image building VM without a public IP address"
+    },
+    {
+      "name": "on_host_maintenance",
+      "type": "string",
+      "description": "Describes maintenance behavior for the instance. If left blank this will default to `MIGRATE` except the use of GPUs requires it to be `TERMINATE`",
+      "validations": [
+        "When set, the on_host_maintenance must be set to MIGRATE or TERMINATE."
+      ],
+      "constraints": {
+        "allowed_values": [
+          "MIGRATE",
+          "TERMINATE"
+        ],
+        "allow_null": true,
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "service_account_email",
+      "type": "string",
+      "description": "The service account email to use. If null or 'default', then the default Compute Engine service account will be used."
+    },
+    {
+      "name": "service_account_scopes",
+      "type": "set(string)",
+      "default": "[\"https://www.googleapis.com/auth/cloud-platform\"]",
+      "description": "Service account scopes to attach to the instance. See https://cloud.google.com/compute/docs/access/service-accounts."
+    },
+    {
+      "name": "shell_scripts",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "A list of paths to local shell scripts which will be uploaded to customize the VM image"
+    },
+    {
+      "name": "shielded_instance_config",
+      "type": "object({enable_integrity_monitoring=bool, enable_secure_boot=bool, enable_vtpm=bool})",
+      "default": "{\"enable_integrity_monitoring\":true,\"enable_secure_boot\":true,\"enable_vtpm\":true}",
+      "description": "Shielded VM configuration for the instance (must set var.enabled_shielded_vm)"
+    },
+    {
+      "name": "source_image",
+      "type": "string",
+      "description": "Source OS image to build from"
+    },
+    {
+      "name": "source_image_family",
+      "type": "string",
+      "default": "\"aci-cpu-rocky-linux-9-amd64\"",
+      "description": "Alternative to source_image. Specify image family to build from latest image in family"
+    },
+    {
+      "name": "source_image_project_id",
+      "type": "list(string)",
+      "description": "A list of project IDs to search for the source image. Packer will search the first project ID in the list first, and fall back to the next in the list, until it finds the source image. When unset, defaults to [var.project_id, \"advanced-compute-images\"] for aci-* images."
+    },
+    {
+      "name": "ssh_username",
+      "type": "string",
+      "default": "\"hpc-toolkit-packer\"",
+      "description": "Username to use for SSH access to VM"
+    },
+    {
+      "name": "startup_script",
+      "type": "string",
+      "description": "Startup script (as raw string) used to build the custom Linux VM image (overridden by var.startup_script_file if both are set)"
+    },
+    {
+      "name": "startup_script_file",
+      "type": "string",
+      "description": "File path to local shell script that will be used to customize the Linux VM image (overrides var.startup_script)"
+    },
+    {
+      "name": "state_timeout",
+      "type": "string",
+      "default": "\"10m\"",
+      "description": "The time to wait for instance state changes, including image creation"
+    },
+    {
+      "name": "tags",
+      "type": "list(string)",
+      "description": "Assign network tags to apply firewall rules to VM instance"
+    },
+    {
+      "name": "use_iap",
+      "type": "bool",
+      "default": "true",
+      "description": "Use IAP proxy when connecting by SSH"
+    },
+    {
+      "name": "use_os_login",
+      "type": "bool",
+      "default": "false",
+      "description": "Use OS Login when connecting by SSH"
+    },
+    {
+      "name": "windows_startup_ps1",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "A list of strings containing PowerShell scripts which will customize a Windows VM image (requires WinRM communicator)"
+    },
+    {
+      "name": "wrap_startup_script",
+      "type": "bool",
+      "default": "true",
+      "description": "Wrap startup script with Packer-generated wrapper"
+    }
+  ],
+  "deprecated_inputs": [
+    {
+      "name": "scopes",
+      "type": "set(string)",
+      "description": "DEPRECATED: var.scopes was renamed to var.service_account_scopes with identical format."
+    }
+  ]
+}

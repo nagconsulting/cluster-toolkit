@@ -75,7 +75,7 @@ class TerraformStatePrefixTests(unittest.TestCase):
             "filesystem": "fs/fs_7",
             "vpc": "vpcs/vpc_7",
             "image": "images/image_7",
-            "desktop_gateway": "desktop_gateways/gateway_7",
+            "iap_gateway": "iap_gateways/gateway_7",
         }
         for kind, prefix in expected.items():
             with self.subTest(kind=kind):
@@ -110,7 +110,7 @@ class TerraformStatePrefixTests(unittest.TestCase):
         # Every resource type the front end provisions with Terraform.
         self.assertEqual(
             set(utils.TERRAFORM_STATE_PREFIXES),
-            {"cluster", "filesystem", "vpc", "image", "desktop_gateway"},
+            {"cluster", "filesystem", "vpc", "image", "iap_gateway"},
         )
 
     def test_prefixes_are_distinct(self):
@@ -274,13 +274,13 @@ class BlueprintBackendTests(unittest.TestCase):
         self.assertEqual(image_text.count("kind: packer"), 1)
 
 
-class DesktopGatewayBackendTests(unittest.TestCase):
+class IAPGatewayBackendTests(unittest.TestCase):
     """The gateway's blueprint has two Terraform groups, each deployed on its
     own (`gcluster deploy --only`), so each needs its own state object."""
 
     TEMPLATE = (
         OFE_DIR / "website" / "ghpcfe" / "templates" / "blueprint"
-        / "desktop_gateway.yaml.j2"
+        / "iap_gateway.yaml.j2"
     )
 
     def test_each_group_has_its_own_prefix(self):

@@ -80,7 +80,7 @@ TERRAFORM_STATE_PREFIXES = {
     "filesystem": "fs/fs_{id}",
     "vpc": "vpcs/vpc_{id}",
     "image": "images/image_{id}",
-    "desktop_gateway": "desktop_gateways/gateway_{id}",
+    "iap_gateway": "iap_gateways/gateway_{id}",
 }
 
 

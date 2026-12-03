@@ -1,0 +1,202 @@
+{
+  "module": "modules/scripts/startup-script",
+  "kind": "terraform",
+  "required_apis": [
+    "storage.googleapis.com"
+  ],
+  "gcloud_enable_command": "gcloud services enable storage.googleapis.com",
+  "snippet": "- id: startup_script\n  source: modules/scripts/startup-script",
+  "auto_injected_inputs": [
+    {
+      "inputs": [
+        "deployment_name",
+        "labels",
+        "project_id",
+        "region"
+      ],
+      "source": "from top-level vars"
+    }
+  ],
+  "optional_inputs": [
+    {
+      "name": "ansible_virtualenv_path",
+      "type": "string",
+      "default": "\"/usr/local/ghpc-venv\"",
+      "description": "Virtual environment path in which to install Ansible",
+      "validations": [
+        "var.ansible_virtualenv_path must be an absolute path to a directory without spaces or special characters"
+      ],
+      "constraints": {
+        "pattern": "^(/[\\w-]+)+$",
+        "sources": [
+          "terraform"
+        ]
+      }
+    },
+    {
+      "name": "bucket_viewers",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "Additional service accounts or groups, users, and domains to which to grant read-only access to startup-script bucket (leave unset if using default Compute Engine service account)",
+      "validations": [
+        "Bucket viewer members must begin with user/group/serviceAccount/domain following https://cloud.google.com/iam/docs/reference/rest/v1/Policy#Binding"
+      ]
+    },
+    {
+      "name": "compute_endpoint_version",
+      "type": "string",
+      "description": "Custom Google Compute API endpoint version."
+    },
+    {
+      "name": "configure_ssh_host_patterns",
+      "type": "list(string)",
+      "default": "[]",
+      "description": "If specified, it will automate ssh configuration by: - Defining a Host block for every element of this variable and setting StrictHostKeyChecking to 'No'. Ex: \"hpc*\", \"hpc01*\", \"ml*\" - The first time users log-in, it will create ssh keys that are added to the authorized keys list This requires a shared /home filesystem and relies on specifying the right prefix."
+    },
+    {
+      "name": "debug_file",
+      "type": "string",
+      "description": "Path to an optional local to be written with 'startup_script'."
+    },
+    {
+      "name": "docker",
+      "type": "object({daemon_config=optional(string), enabled=optional(bool), world_writable=optional(bool)})",
+      "default": "{\"enabled\":false}",
+      "description": "Install and configure Docker",
+      "validations": [
+        "var.docker.world_writable should only be set if var.docker.enabled is set to true",
+        "var.docker.daemon_config should only be set if var.docker.enabled is set to true",
+        "var.docker.daemon_config should be set to a valid Docker daemon JSON configuration"
+      ]
+    },
+    {
+      "name": "enable_gpu_network_wait_online",
+      "type": "bool",
+      "default": "false",
+      "description": "Enable a SystemD unit that blocks execution of startup-scripts until after all network interfaces are online. (Works on reboots or boots of an image built using this solution)"
+    },
+    {
+      "name": "enable_ml_diagnostics_daemon",
+      "type": "bool",
+      "default": "false",
+      "description": "Install and start the Google Cloud ML Diagnostics daemon (diagon-daemon.service) on Ubuntu x86_64 VMs (tested on Ubuntu 22.04 and 24.04). Errors log a warning and let VM boot continue."
+    },
+    {
+      "name": "gcloud_path_override",
+      "type": "string",
+      "default": "\"\"",
+      "description": "Path to the directory containing the gcloud binary to use as an override for local execution."
+    },
+    {
+      "name": "gcs_bucket_path",
+      "type": "string",
+      "description": "The GCS path for storage bucket and the object, starting with `gs://`."
+    },
+    {
+      "name": "http_no_proxy",
+      "type": "string",
+      "default": "\".google.com,.googleapis.com,metadata.google.internal,localhost,127.0.0.1\"",
+      "description": "Domains for which to disable http_proxy behavior. Honored only if var.http_proxy is set"
+    },
+    {
+      "name": "http_proxy",
+      "type": "string",
+      "default": "\"\"",
+      "description": "Web (http and https) proxy configuration for pip, apt, and yum/dnf and interactive shells"
+    },
+    {
+      "name": "install_ansible",
+      "type": "bool",
+      "description": "Run Ansible installation script if either set to true or unset and runner of type 'ansible-local' are used."
+    },
+    {
+      "name": "install_cloud_ops_agent",
+      "type": "bool",
+      "default": "false",
+      "description": "Run Google Cloud Ops Agent installation script if set to true. Recommended for modern OSes (Rocky 9+, RHEL 9+, Ubuntu 24.04+, Debian 12+) where the legacy agent is unsupported."
+    },
+    {
+      "name": "install_cloud_rdma_drivers",
+      "type": "bool",
+      "default": "false",
+      "description": "If true, will install and reload Cloud RDMA drivers. Currently only supported on Rocky Linux 8. Should not be enabled if using the HPC VM Image."
+    },
+    {
+      "name": "install_stackdriver_agent",
+      "type": "bool",
+      "default": "false",
+      "description": "Run Google Stackdriver (legacy) Agent installation script if set to true. Note: This agent is deprecated and unsupported on newer OSes (Rocky 9+, RHEL 9+, Ubuntu 24.04+, Debian 12+)."
+    },
+    {
+      "name": "local_ssd_filesystem",
+      "type": "object({fs_type=optional(string), mountpoint=optional(string), permissions=optional(string)})",
+      "default": "{\"fs_type\":\"ext4\",\"mountpoint\":\"\",\"permissions\":\"0755\"}",
+      "description": "Create and mount a filesystem from local SSD disks (data will be lost if VMs are powered down without enabling migration); enable by setting mountpoint field to a valid directory path.",
+      "validations": [
+        "var.local_ssd_filesystem.fs_type must be set to a filesystem supported by the Linux distribution.",
+        "To enable local SSD filesystems, var.local_ssd_filesystem.mountpoint must be set to an absolute path to a mountpoint.",
+        "The POSIX permissions for the mountpoint must be represented as a 3 or 4-digit octal"
+      ]
+    },
+    {
+      "name": "managed_lustre",
+      "type": "object({enabled=optional(bool), port=optional(number)})",
+      "default": "{\"enabled\":false,\"port\":988}",
+      "description": "Configure Managed Lustre (assumes driver already installed)",
+      "validations": [
+        "If setting var.managed_lustre.port to a non-default value, must also set var.managed_lustre.enabled to true."
+      ]
+    },
+    {
+      "name": "ml_diagnostics_daemon_version",
+      "type": "string",
+      "default": "\"\"",
+      "description": "Optional Debian package version to lock when enable_ml_diagnostics_daemon is true (for example, \"\u003cVERSION\u003e\"). Leave empty to install the latest available release on new VMs and keep existing installs across reboots.",
+      "validations": [
+        "var.ml_diagnostics_daemon_version must be a valid Debian package version matching ^[0-9][0-9A-Za-z.+~:-]*$ with no whitespace or shell metacharacters."
+      ]
+    },
+    {
+      "name": "runners",
+      "type": "list(map(string))",
+      "default": "[]",
+      "description": "List of runners to run on remote VM. Runners can be of type ansible-local, shell or data. A runner must specify one of 'source' or 'content'. All runners must specify 'destination'. If 'destination' does not include a path, it will be copied in a temporary folder and deleted after running. Runners may also pass 'args', which will be passed as argument to shell runners only.",
+      "validations": [
+        "All runners must declare a type.",
+        "All runners must declare a destination name (even without a path).",
+        "All startup-script runners must have a unique destination.",
+        "The 'type' must be 'ansible-local', 'shell' or 'data'.",
+        "A runner must specify either 'content' or 'source', but never both.",
+        "A runner must specify a non-null 'content' or 'source'."
+      ]
+    },
+    {
+      "name": "set_ofi_cloud_rdma_tunables",
+      "type": "bool",
+      "default": "false",
+      "description": "Controls whether to enable specific OFI environment variables for workloads using Cloud RDMA networking. Should be false for non-RDMA workloads."
+    }
+  ],
+  "deprecated_inputs": [
+    {
+      "name": "enable_docker_world_writable",
+      "type": "bool",
+      "description": "The variable enable_docker_world_writable has been removed. Use var.docker instead"
+    },
+    {
+      "name": "install_docker",
+      "type": "bool",
+      "description": "The variable install_docker has been removed. Use var.docker instead"
+    },
+    {
+      "name": "prepend_ansible_installer",
+      "type": "bool",
+      "description": "The variable prepend_ansible_installer has been removed. Use install_ansible instead"
+    }
+  ],
+  "outputs": [
+    "compute_startup_script",
+    "controller_startup_script",
+    "startup_script"
+  ]
+}

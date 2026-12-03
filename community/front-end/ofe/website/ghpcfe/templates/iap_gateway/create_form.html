@@ -17,7 +17,7 @@
 {% extends "base_generic.html" %}
 
 {% block content %}
-  <h2>Add a Remote Desktop Gateway</h2>
+  <h2>Add an IAP gateway</h2>
 
   <p>Before saving:</p>
   <ol>
@@ -31,11 +31,11 @@
       once, so Identity-Aware Proxy can sign users in.</li>
   </ol>
   <p>
-    <b>Domain</b> is the parent of a wildcard: each cluster desktop gets its own
-    hostname directly under it, such as
-    <code>&lt;cluster&gt;-login.desktops.example.com</code>, covered by one
+    <b>Domain</b> is the parent of a wildcard: each app the gateway publishes gets
+    its own hostname directly under it, such as a cluster desktop at
+    <code>&lt;cluster&gt;-login.apps.example.com</code>, covered by one
     wildcard certificate and one wildcard DNS record,
-    <code>*.desktops.example.com</code>. It can be any domain whose DNS you
+    <code>*.apps.example.com</code>. It can be any domain whose DNS you
     control, at any depth; it need not relate to this front end's hostname.
     After deploying, create the two DNS records shown on the gateway list.
   </p>

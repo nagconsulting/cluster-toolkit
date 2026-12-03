@@ -411,45 +411,52 @@ creates a custom IAM role, so the cluster's credential needs *Role
 Administrator* (`roles/iam.roleAdmin`); registering a credential without it
 shows a warning.
 
-### Remote desktops
+### IAP gateways
 
-A cluster can serve browser desktops: on its login node (*Remote Desktops* on
-the cluster's edit form), on a separate visualization VM, or both. The
-desktops are published at
-`https://<cluster>-<login|viz>.<domain>/vnc.html` by the project's *remote
-desktop gateway*: one HTTPS load balancer behind Identity-Aware Proxy, shared
-by every cluster in the project. Without a gateway, desktops are reachable
-only over an SSH tunnel to the host's desktop broker (see
-`community/modules/remote-desktop`).
+An *IAP gateway* publishes a project's web apps over HTTPS, each at
+`https://<name>.<domain>`, behind Identity-Aware Proxy: users sign in with
+Google, and IAP admits only those each app allows. It is one HTTPS load
+balancer and one wildcard certificate per project, shared by every app in
+it. Cluster remote desktops are the first such app.
 
-To add a gateway, from *Desktop Gateways* click *Add desktop gateway*, choose
-the credential (and so the project), then give a DNS domain you control and
-a reserved global address (`gcloud compute addresses create NAME --global`).
+To add a gateway, from *IAP Gateways* click *Add IAP gateway*, choose the
+credential (and so the project), then give a DNS domain you control and a
+reserved global address (`gcloud compute addresses create NAME --global`).
 Before deploying, enable the Certificate Manager and Identity-Aware Proxy APIs
 in the project and configure its OAuth consent screen. Once it is deployed,
-create the two DNS records the *Desktop Gateways* page lists: a wildcard `A`
+create the two DNS records the *IAP Gateways* page lists: a wildcard `A`
 record for the address, and a `CNAME` that authorises the gateway's wildcard
-certificate. The page shows the certificate's state, which becomes *Active*
-once both records resolve.
+certificate. *Check DNS* looks the records up in public DNS, to see whether
+they have propagated; the certificate becomes *Active* some time after both
+resolve.
 
 The gateway is a Cluster Toolkit deployment of its own, with two groups,
 each deployed with `gcluster deploy --only`. The certificate group is created
-once. The load balancer group's routes are rendered from the clusters with
-desktops each time one is deployed, reconfigured or destroyed, and the group
-is destroyed while no cluster has a desktop. Its `gcluster` log is linked
-from the *Desktop Gateways* page.
+once. The load balancer group's routes are rendered from the apps that have
+one each time an app is deployed, reconfigured or destroyed, and the group is
+destroyed while no app has a route. Its `gcluster` log is linked from the
+*IAP Gateways* page. The credential's service account needs
+`roles/certificatemanager.editor` and `roles/iap.admin`, which
+`script/service_account.sh` grants. A gateway can only be destroyed once no
+app in its project is published through it, and deleted once destroyed (or
+if it was never deployed).
 
-Who can open a desktop: Identity-Aware Proxy admits the cluster's owner and
-authorised users who sign in to the TKFE with Google, and each also needs the
-OS Login role (`roles/compute.osLogin`) in the project. The credential's
-service account needs `roles/certificatemanager.editor` and `roles/iap.admin`,
-which `script/service_account.sh` grants. A gateway can only be destroyed once
-no cluster in its project serves desktops through it.
+### Remote desktops
 
-Desktop hosts run as the cluster's login account. When a cluster has
-desktops, that account's profile is a `custom` one: the login profile's roles
-plus `compute.backendServices.get`, which the desktop broker uses to verify
-the headers Identity-Aware Proxy signs.
+A cluster can serve browser desktops: on its login node (*Remote Desktops* on
+the cluster's edit form), on a separate visualization VM, or both. With an
+IAP gateway in the project, they are published at
+`https://<cluster>-<login|viz>.<domain>/vnc.html`, linked from the cluster's
+page; without one, they are reachable only over an SSH tunnel to the host's
+desktop broker (see `community/modules/remote-desktop`).
+
+Identity-Aware Proxy admits the cluster's owner and authorised users who sign
+in to the TKFE with Google, and each also needs the OS Login role
+(`roles/compute.osLogin`) in the project. Desktop hosts run as the cluster's
+login account. When a cluster has desktops, that account's profile is a
+`custom` one: the login profile's roles plus `compute.backendServices.get`,
+which the desktop broker uses to verify the headers Identity-Aware Proxy
+signs.
 
 ## User Management
 
@@ -532,7 +539,7 @@ Please see the [application installation guide](Applications.md).
 ## Terraform State
 
 Every resource TKFE provisions (clusters, filesystems, networks, image builder
-environments and desktop gateways) is created with Terraform, which records what it
+environments and IAP gateways) is created with Terraform, which records what it
 created in a *state* file. Terraform needs that state to modify or destroy the
 resource later. **A resource whose state has been
 lost cannot be destroyed by Terraform**: it keeps running, keeps accruing cost,
@@ -655,7 +662,7 @@ Use the prefix of the resource you want to remove;
 `gcloud storage ls gs://<bucket>/<namespace>/` lists them, and they match the
 run-time directory names (`clusters/cluster_<id>`, `fs/fs_<id>`,
 `vpcs/vpc_<id>`, `images/image_<id>`,
-`desktop_gateways/gateway_<id>/<certificate|lb>`). Then:
+`iap_gateways/gateway_<id>/<certificate|lb>`). Then:
 
 ```shell
 terraform init
@@ -685,7 +692,7 @@ gcloud compute instances delete <name> --zone=<zone> --project=<your project>
 
 Do this before destroying the cluster's network: a network still used by
 running instances cannot be deleted. In general, destroy clusters,
-filesystems, desktop gateways and image builders before the networks they use.
+filesystems, IAP gateways and image builders before the networks they use.
 
 ### A resource reports a stale state lock
 

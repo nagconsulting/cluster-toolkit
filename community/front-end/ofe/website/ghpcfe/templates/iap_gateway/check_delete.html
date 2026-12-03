@@ -17,14 +17,14 @@
 {% extends "base_generic.html" %}
 
 {% block content %}
-  <h2>Delete desktop gateway</h2>
+  <h2>Delete IAP gateway</h2>
 
   <form method="post">
     {% csrf_token %}
     <br/>
     <p>Are you sure you want to delete <b>{{ object }}</b>?</p>
     <input type="submit" value="Confirm" class="btn btn-danger">
-    <a href="{% url 'desktop-gateways' %}" class="btn btn-outline-secondary">Cancel</a>
+    <a href="{% url 'iap-gateways' %}" class="btn btn-outline-secondary">Cancel</a>
   </form>
 
 {% endblock %}

@@ -1,0 +1,106 @@
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+{% extends "base_generic.html" %}
+
+{% block extrameta %}{% include "desktop_gateway/_m3.html" %}{% endblock %}
+
+{% block content %}
+<div class="m3">
+  <a href="{% url 'desktop-gateways' %}" class="m3-btn m3-btn--text" style="margin-left:-12px;">
+    <span class="material-symbols-outlined">arrow_back</span>Desktop gateways</a>
+
+  <div class="m3-card-header" style="margin-top:8px;">
+    <div style="flex:1; min-width:0;">
+      <h2 style="margin:0;">Desktops</h2>
+      <div class="m3-body-medium">{{ object.domain }} &middot; project {{ object.project_id }}</div>
+    </div>
+    <a href="?{% if query %}q={{ query|urlencode }}&amp;{% endif %}filter={{ kind }}&amp;recheck=1" class="m3-btn m3-btn--text">
+      <span class="material-symbols-outlined">refresh</span>Refresh status</a>
+  </div>
+
+  <form method="get" class="m3-search" role="search">
+    <span class="material-symbols-outlined">search</span>
+    <input type="search" name="q" value="{{ query }}" placeholder="Search clusters or hostnames" aria-label="Search desktops">
+    <input type="hidden" name="filter" value="{{ kind }}">
+  </form>
+
+  <div class="m3-filter-chips" role="group" aria-label="Filter desktops">
+    {% for key, label, count in filters %}
+    <a href="?{% if query %}q={{ query|urlencode }}&amp;{% endif %}filter={{ key }}"
+       class="m3-filter-chip{% if key == kind %} m3-filter-chip--selected{% endif %}"
+       {% if key == kind %}aria-current="true"{% endif %}>
+      {% if key == kind %}<span class="material-symbols-outlined" style="font-size:18px;">check</span>{% endif %}
+      {{ label }} &middot; {{ count }}
+    </a>
+    {% endfor %}
+  </div>
+
+  {% if page.object_list %}
+  <ul class="m3-list">
+    {% for desktop in page.object_list %}
+    <li class="m3-list-item">
+      <div class="m3-list-leading">
+        <span class="material-symbols-outlined">{% if desktop.target == "viz" %}view_in_ar{% else %}terminal{% endif %}</span>
+      </div>
+      <div class="m3-list-text">
+        <div class="m3-list-headline">
+          <a href="{% url 'cluster-detail' desktop.cluster.id %}">{{ desktop.cluster.name }}</a>
+          <span class="m3-body-medium">&middot; {% if desktop.target == "viz" %}Visualization{% else %}Login node{% endif %}</span>
+        </div>
+        <div class="m3-list-supporting">{{ desktop.host }}</div>
+      </div>
+      <div class="m3-list-trailing">
+        {% if desktop.health == "healthy" %}
+        <span class="m3-chip m3-chip--success"><span class="material-symbols-outlined">check_circle</span>Healthy</span>
+        {% elif desktop.health == "starting" %}
+        <span class="m3-chip m3-chip--warning"><span class="material-symbols-outlined">downloading</span>Installing</span>
+        {% elif desktop.health == "unhealthy" %}
+        <span class="m3-chip m3-chip--error"><span class="material-symbols-outlined">error</span>Unhealthy</span>
+        {% else %}
+        <span class="m3-chip"><span class="material-symbols-outlined">help</span>Unknown</span>
+        {% endif %}
+        <a href="{{ desktop.url }}" target="_blank" rel="noopener" class="m3-btn m3-btn--text">
+          Open<span class="material-symbols-outlined">open_in_new</span></a>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+
+  {% if page.paginator.num_pages > 1 %}
+  <div style="display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:12px;">
+    <span class="m3-body-medium">{{ page.start_index }}&ndash;{{ page.end_index }} of {{ page.paginator.count }}</span>
+    {% if page.has_previous %}
+    <a class="m3-btn m3-btn--text" aria-label="Previous page"
+       href="?{% if query %}q={{ query|urlencode }}&amp;{% endif %}filter={{ kind }}&amp;page={{ page.previous_page_number }}">
+      <span class="material-symbols-outlined">chevron_left</span></a>
+    {% endif %}
+    {% if page.has_next %}
+    <a class="m3-btn m3-btn--text" aria-label="Next page"
+       href="?{% if query %}q={{ query|urlencode }}&amp;{% endif %}filter={{ kind }}&amp;page={{ page.next_page_number }}">
+      <span class="material-symbols-outlined">chevron_right</span></a>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% else %}
+  <div class="m3-card" style="text-align:center;">
+    <span class="material-symbols-outlined" style="font-size:40px; color:var(--m3-on-surface-variant);">desktop_access_disabled</span>
+    <p class="m3-title-medium" style="margin-top:8px;">No desktops match</p>
+    <p class="m3-body-medium">Desktops appear here once a cluster in this project enables one and is running.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

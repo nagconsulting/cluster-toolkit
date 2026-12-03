@@ -400,6 +400,39 @@ To destroy a cluster, first find the list of clusters in the *Clusters* menu,
 then simply select *Destroy* pop-down *Actions* menu and confirm.
 Any jobs still running on the Cluster will be automatically killed.
 
+### Remote desktops
+
+A cluster can serve browser desktops: on its login node (*Remote Desktops* on
+the cluster's edit form), on a separate visualization VM, or both. The
+desktops are published at
+`https://<cluster>-<login|viz>.<domain>/vnc.html` by the project's *remote
+desktop gateway*: one HTTPS load balancer behind Identity-Aware Proxy, shared
+by every cluster in the project. Without a gateway, desktops are reachable
+only over an SSH tunnel; the cluster's detail page shows the commands.
+
+To add a gateway, from *Desktop Gateways* click *Add desktop gateway*, choose
+the credential (and so the project), then give a DNS domain you control and
+a reserved global address (`gcloud compute addresses create NAME --global`).
+Before deploying, enable the Certificate Manager and Identity-Aware Proxy APIs
+in the project and configure its OAuth consent screen. Once it is deployed,
+create the two DNS records the *Desktop Gateways* page lists: a wildcard `A`
+record for the address, and a `CNAME` that authorises the gateway's wildcard
+certificate. The page checks both, and the certificate's state.
+
+The gateway is a Cluster Toolkit deployment of its own, with two groups,
+each deployed with `gcluster deploy --only`. The certificate group is created
+once. The load balancer group's routes are rendered from the clusters with
+desktops each time one is deployed, reconfigured or destroyed, and the group
+is destroyed while no cluster has a desktop. Its `gcluster` log is linked
+from the *Desktop Gateways* page.
+
+Who can open a desktop: Identity-Aware Proxy admits the cluster's owner and
+authorised users who sign in to the TKFE with Google, and each also needs the
+OS Login role (`roles/compute.osLogin`) in the project. The credential's
+service account needs `roles/certificatemanager.editor` and `roles/iap.admin`,
+which `script/service_account.sh` grants. A gateway can only be destroyed once
+no cluster in its project serves desktops through it.
+
 ## User Management
 
 ### SSH access to the service machine

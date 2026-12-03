@@ -77,6 +77,7 @@ class TerraformStatePrefixTests(unittest.TestCase):
             "vpc": "vpcs/vpc_7",
             "workbench": "workbenches/workbench_7",
             "image": "images/image_7",
+            "desktop_gateway": "desktop_gateways/gateway_7",
         }
         for kind, prefix in expected.items():
             with self.subTest(kind=kind):
@@ -108,10 +109,11 @@ class TerraformStatePrefixTests(unittest.TestCase):
         self.assertNotEqual(first, second)
 
     def test_every_provisioned_kind_has_a_prefix(self):
-        # All five resource types the front end provisions with Terraform.
+        # Every resource type the front end provisions with Terraform.
         self.assertEqual(
             set(utils.TERRAFORM_STATE_PREFIXES),
-            {"cluster", "filesystem", "vpc", "workbench", "image"},
+            {"cluster", "filesystem", "vpc", "workbench", "image",
+             "desktop_gateway"},
         )
 
     def test_prefixes_are_distinct(self):
@@ -299,6 +301,33 @@ class BlueprintBackendTests(unittest.TestCase):
         image_text = (CLUSTER_MANAGER / "image.py").read_text()
         self.assertEqual(image_text.count("- group:"), 2)
         self.assertEqual(image_text.count("kind: packer"), 1)
+
+
+class DesktopGatewayBackendTests(unittest.TestCase):
+    """The gateway's blueprint has two Terraform groups, each deployed on its
+    own (`gcluster deploy --only`), so each needs its own state object."""
+
+    TEMPLATE = (
+        OFE_DIR / "website" / "ghpcfe" / "templates" / "blueprint"
+        / "desktop_gateway.yaml.j2"
+    )
+
+    def test_each_group_has_its_own_prefix(self):
+        text = self.TEMPLATE.read_text()
+        self.assertNotIn("terraform_backend_defaults:", text)
+        groups = text.split("- group: ")[1:]
+        self.assertEqual([g.split()[0] for g in groups], ["certificate", "lb"])
+        for group in groups:
+            name = group.split()[0]
+            with self.subTest(group=name):
+                self.assertIn("terraform_backend:", group)
+                self.assertIn("bucket: {{ state_bucket }}", group)
+                self.assertIn(f"prefix: {{{{ state_prefix }}}}/{name}", group)
+
+    def test_generator_passes_bucket_and_prefix(self):
+        text = (CLUSTER_MANAGER / "desktop_gateway.py").read_text()
+        self.assertIn("get_terraform_state_bucket()", text)
+        self.assertIn('terraform_state_prefix(\n                    "desktop_gateway"', text)
 
 
 class RawTemplateBackendTests(unittest.TestCase):

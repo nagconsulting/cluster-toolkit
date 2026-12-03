@@ -832,6 +832,100 @@ class Cluster(CloudResource):
             "Enable Slurm native authentication instead of MUNGE."
         ),
     )
+    login_desktop = models.BooleanField(
+        default=False,
+        help_text=(
+            "Serve a browser desktop on the login node, through the "
+            "project's remote desktop gateway."
+        ),
+    )
+    viz_desktop = models.BooleanField(
+        default=False,
+        help_text=(
+            "Add a dedicated visualization desktop VM, served through the "
+            "project's remote desktop gateway."
+        ),
+    )
+    viz_desktop_instance_type = models.CharField(
+        max_length=40,
+        default="n2-standard-8",
+        help_text="GCP Instance Type name for the visualization desktop",
+    )
+
+    def desktop_targets(self):
+        """Names of the desktops this cluster serves: 'login' and/or 'viz'."""
+        targets = []
+        if self.login_desktop and self.num_login_nodes > 0:
+            targets.append("login")
+        if self.viz_desktop:
+            targets.append("viz")
+        return targets
+
+    def desktop_backend_name(self, target):
+        """Backend service a desktop is reached through. The desktop's broker
+        looks it up by this name, and the gateway routes a hostname to it."""
+        return f"{self.cloud_id}-{target}-desktop"
+
+    def desktop_gateway(self):
+        """The deployed remote desktop gateway in this cluster's project, if
+        any. "u" is a gateway mid-sync for another cluster: still usable."""
+        for gateway in DesktopGateway.objects.filter(status__in=("r", "u")):
+            if gateway.project_id == self.project_id:
+                return gateway
+        return None
+
+    def desktop_urls(self):
+        """[(target, url)] for each desktop, once a gateway can route to it."""
+        gateway = self.desktop_gateway()
+        if not gateway:
+            return []
+        return [
+            (target, f"https://{gateway.hostname(self, target)}/vnc.html")
+            for target in self.desktop_targets()
+        ]
+
+    def ssh_hosts(self):
+        """How to reach each login node and the visualization desktop over
+        SSH: a gcloud command, a Cloud Console SSH-in-browser link and, on a
+        host serving a desktop, the command that tunnels to its broker."""
+        targets = self.desktop_targets()
+        # (label, instance name, has a public IP, serves a desktop)
+        hosts = [
+            (f"Login node {index}", login.cloud_id, bool(login.public_ip),
+             "login" in targets)
+            for index, login in enumerate(self.login_nodes.all(), start=1)
+        ]
+        if "viz" in targets:
+            # novnc-desktop names it <deployment_name>-<name_prefix>-<index>;
+            # see desktop_config.yaml.j2. It has no public IP.
+            hosts.append(
+                ("Visualization desktop", f"{self.cloud_id}-viz-0", False, True)
+            )
+        result = []
+        for label, name, public, desktop in hosts:
+            command = (
+                f"gcloud compute ssh {name} --project {self.project_id} "
+                f"--zone {self.cloud_zone}"
+            )
+            if not public:
+                command += " --tunnel-through-iap"
+            result.append(
+                {
+                    "label": label,
+                    "name": name,
+                    "command": command,
+                    "console_url": (
+                        "https://ssh.cloud.google.com/v2/ssh/projects/"
+                        f"{self.project_id}/zones/{self.cloud_zone}/instances/{name}"
+                    ),
+                    "tunnel_command": (
+                        f"{command} -- -N "
+                        "-L 6080:/run/ghpc-remote-desktop/broker.sock"
+                        if desktop else ""
+                    ),
+                }
+            )
+        return result
 
     def get_access_key(self):
         return Token.objects.get(user=self.owner)
@@ -861,6 +955,78 @@ class Cluster(CloudResource):
     def __str__(self):
         """String for representing the Model object."""
         return f"Cluster '{self.name}'"
+
+
+class DesktopGateway(CloudResource):
+    """The HTTPS load balancer behind Identity-Aware Proxy that publishes a
+    project's cluster remote desktops, each at <cloud_id>-<target>.<domain>.
+
+    Created once per project. Its wildcard certificate is authorised by a DNS
+    record, so it outlives the load balancer, which only exists while some
+    cluster has a desktop to route to.
+    """
+
+    domain = models.CharField(
+        max_length=200,
+        help_text=(
+            "DNS domain desktops are published under, at any depth, such as "
+            "desktops.example.com. Each desktop gets a hostname directly "
+            "under it."
+        ),
+        validators=[
+            RegexValidator(
+                r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$",
+                "Enter a lowercase DNS domain, such as desktops.example.com",
+            )
+        ],
+    )
+    address = models.GenericIPAddressField(
+        protocol="IPv4",
+        help_text=(
+            "A global external IPv4 address you have reserved in the project "
+            "(gcloud compute addresses create NAME --global), so the address "
+            "and its DNS record survive the load balancer being recreated."
+        ),
+    )
+    GATEWAY_STATUS = (
+        ("n", "Configured, not yet deployed"),
+        ("c", "Creating certificate"),
+        ("r", "Ready"),
+        ("u", "Updating desktop routes"),
+        ("t", "Destroying"),
+        ("e", "Deployment failed"),
+        ("d", "Destroyed"),
+    )
+    status = models.CharField(
+        max_length=1,
+        choices=GATEWAY_STATUS,
+        default="n",
+    )
+    certificate_dns_record = models.TextField(
+        blank=True,
+        default="",
+        help_text="JSON of the DNS record that authorises the certificate",
+    )
+    load_balancer_deployed = models.BooleanField(
+        default=False,
+        help_text=(
+            "Whether the load balancer group may have resources: it is "
+            "destroyed while no cluster has a desktop to route to."
+        ),
+    )
+
+    def hostname(self, cluster, target):
+        return f"{cluster.cloud_id}-{target}.{self.domain}"
+
+    def dns_records(self):
+        """The records an administrator creates for the gateway to work."""
+        records = [{"name": f"*.{self.domain}.", "type": "A", "data": self.address}]
+        if self.certificate_dns_record:
+            records.append(json.loads(self.certificate_dns_record))
+        return records
+
+    def __str__(self):
+        return f"Desktop gateway '{self.domain}'"
 
 
 class ComputeInstance(CloudResource):

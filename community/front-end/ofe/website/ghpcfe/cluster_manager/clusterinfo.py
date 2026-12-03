@@ -26,6 +26,7 @@ import logging
 import subprocess
 import re
 
+from allauth.socialaccount.models import SocialAccount
 from django.template import engines as template_engines
 from django.utils import timezone
 from google.api_core.exceptions import PermissionDenied as GCPPermissionDenied
@@ -34,6 +35,7 @@ from website.settings import SITE_NAME
 from . import c2
 from . import cloud_info
 from . import utils
+from .desktop_gateway import DesktopGatewayInfo
 
 from .. import grafana
 from ..models import Cluster, ApplicationInstallationLocation, ComputeInstance, ContainerRegistry
@@ -106,6 +108,7 @@ class ClusterInfo:
             self.update()
             self._run_ghpc()
             self._deploy_cluster()
+            self._sync_desktop_gateway()
 
             dash = grafana.create_cluster_dashboard(self.cluster)
             self.cluster.grafana_dashboard_url = dash.get("url", "")
@@ -130,9 +133,14 @@ class ClusterInfo:
 
     def reconfigure_cluster(self):
         try:
+            # Desktops may be added or removed. The gateway cannot route to a
+            # backend service before it exists, and one it routes to cannot be
+            # deleted, so stop routing to this cluster across the deploy.
+            self._sync_desktop_gateway(exclude_self=True)
             self.update()
             self._run_ghpc()
             self._deploy_cluster()
+            self._sync_desktop_gateway()
             self.cluster.status = "r"
             self.cluster.cloud_state = "m"
             self.cluster.save()
@@ -318,6 +326,111 @@ class ClusterInfo:
         use_lines = [f"{indent}- {item}" for item in use_list]
         return "\n".join(use_lines)
 
+    def _sync_desktop_gateway(self, exclude_self=False):
+        """Route the gateway to this cluster's desktops, or stop routing."""
+        gateway = DesktopGatewayInfo.for_cluster(self.cluster)
+        if gateway is None:
+            if self.cluster.desktop_targets():
+                logger.warning(
+                    "Cluster %s has desktops but no ready desktop gateway in "
+                    "project %s; they are reachable only over SSH",
+                    self.cluster.name,
+                    self.cluster.project_id,
+                )
+            return
+        if exclude_self:
+            # Must succeed: what follows deletes backend services, which fails
+            # while the gateway still routes to them.
+            gateway.sync(exclude=self.cluster)
+            return
+        try:
+            gateway.sync()
+        except Exception:  # pylint: disable=broad-except
+            # The cluster itself is up; its desktops are still reachable over
+            # SSH, and the gateway page shows the failure.
+            logger.exception(
+                "Could not route the desktop gateway to cluster %s",
+                self.cluster.name,
+            )
+
+    def _prepare_viz_filesystems(self, filesystems_refs):
+        """The cluster's mounts, for the visualization VM.
+
+        Exports served by the controller name their server '$controller',
+        which only Slurm nodes resolve; elsewhere the mount fails on an unset
+        variable. The VM, not a Slurm node, gets copies of those that name the
+        controller by its internal DNS name instead. Not by IP: that comes
+        from the controller's instance object, which carries sensitive
+        attributes, and Terraform cannot use a sensitive value in the mount
+        runners.
+        """
+        controller = (
+            "$(slurm_controller.slurm_cluster_name)-controller."
+            f"{self.cluster.cloud_zone}.c.{self.cluster.project_id}.internal"
+        )
+        template = self.env.get_template("blueprint/filesystem_config.yaml.j2")
+        shared_fs = self.cluster.shared_fs
+        controller_exports = shared_fs.exports.all() if shared_fs else []
+        filesystems_yaml, refs = [], []
+        for mp, ref in zip(
+            self.cluster.mount_points.order_by("mount_order"), filesystems_refs
+        ):
+            if mp.export not in controller_exports:
+                refs.append(ref)
+                continue
+            context = {
+                "storage_id": f"viz_{ref}",
+                "server_ip": controller,
+                "remote_mount": mp.export.export_name,
+                "local_mount": mp.mount_path,
+                "mount_options": mp.mount_options,
+                "fs_type": mp.fstype_name,
+            }
+            filesystems_yaml.append(self.indent_text(template.render(context), 1))
+            refs.append(context["storage_id"])
+        return "\n\n".join(filesystems_yaml), refs
+
+    def _prepare_desktop_yaml(self, filesystems_refs):
+        """Blueprint fragments for the desktops, and the context they share
+        with the cluster template: one before the controller, one after."""
+        targets = self.cluster.desktop_targets()
+        if not targets:
+            return "", "", {"login_desktop": False}
+        users = [self.cluster.owner, *self.cluster.authorised_users.all()]
+        # IAP only accepts Google identities, and rejects the whole grant for
+        # one that is not, so only users who sign in here with Google. A
+        # local-only account (such as the Django superuser) gets no desktop.
+        google_emails = {
+            account.extra_data.get("email") or account.user.email
+            for account in SocialAccount.objects.filter(
+                user__in=users, provider="google"
+            )
+        }
+        context = {
+            "cluster": self.cluster,
+            "login_desktop": "login" in targets,
+            "viz_desktop": "viz" in targets,
+            "login_backend": self.cluster.desktop_backend_name("login"),
+            "viz_backend": self.cluster.desktop_backend_name("viz"),
+            "desktop_tag": f"{self.cluster.cloud_id}-desktop",
+            "startup_bucket": self.config["server"]["gcs_bucket"],
+            "viz_filesystems_yaml": "",
+            "viz_uses": "",
+            "login_indexes": range(self.cluster.num_login_nodes),
+            # IAP admits these to the gateway; OS Login on the hosts still
+            # decides who gets a desktop.
+            "iap_members": sorted(f"user:{email}" for email in google_emails if email),
+        }
+        if "viz" in targets:
+            viz_filesystems_yaml, viz_refs = self._prepare_viz_filesystems(
+                filesystems_refs
+            )
+            context["viz_filesystems_yaml"] = viz_filesystems_yaml
+            context["viz_uses"] = self._yaml_refs_to_uses(viz_refs, indent_level=2)
+        desktops = self.env.get_template("blueprint/desktop_config.yaml.j2")
+        backends = self.env.get_template("blueprint/desktop_backends.yaml.j2")
+        return desktops.render(context), backends.render(context), context
+
     def _prepare_ghpc_yaml(self):
         try:
             yaml_file = self.cluster_dir / "cluster.yaml"
@@ -326,6 +439,9 @@ class ClusterInfo:
             partitions_yaml, partitions_refs = self._prepare_ghpc_partitions(filesystems_refs)
             artifact_registry_yaml, use_containers = self._prepare_ghpc_artifact_registry()
             cloudsql_yaml, cloudsql_refs = self._prepare_cloudsql_yaml()
+            desktops_yaml, desktop_backends_yaml, desktop_context = (
+                self._prepare_desktop_yaml(filesystems_refs)
+            )
 
             # Use a template to generate the final YAML configuration
             template = self.env.get_template('blueprint/cluster_config.yaml.j2')
@@ -341,6 +457,10 @@ class ClusterInfo:
                 "controller_uses": self._yaml_refs_to_uses(controller_uses_refs, indent_level=2),
                 "login_uses": self._yaml_refs_to_uses(filesystems_refs, indent_level=2),
                 "controller_sa": "sa",
+                "desktops_yaml": desktops_yaml,
+                "desktop_backends_yaml": desktop_backends_yaml,
+                "login_desktop": desktop_context["login_desktop"],
+                "desktop_tag": desktop_context.get("desktop_tag", ""),
                 "startup_bucket": self.config["server"]["gcs_bucket"],
                 "state_bucket": utils.get_terraform_state_bucket(),
                 "state_prefix": utils.terraform_state_prefix(
@@ -752,6 +872,10 @@ class ClusterInfo:
             self.cluster.status = "t"
             self.cluster.cloud_state = "dm"
             self.cluster.save()
+
+            # Its backend services cannot be deleted while the gateway's URL
+            # map still routes to them.
+            self._sync_desktop_gateway(exclude_self=True)
 
             utils.run_gcluster(
                 self.cluster_dir, "destroy", self._gcluster_deploy_dir(),

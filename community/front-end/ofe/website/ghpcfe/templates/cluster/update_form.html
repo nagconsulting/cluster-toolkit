@@ -120,6 +120,52 @@
     </div>
   </div>
 
+  <hr>
+
+  <p style="text-decoration: underline; font-size: large;">Remote Desktops</p>
+  <p class="help-text">
+    Browser desktops, published at an HTTPS address by the project's
+    <a href="{% url 'desktop-gateways' %}">remote desktop gateway</a> and
+    signed in to with Google. Each user also needs the OS Login role
+    (<code>roles/compute.osLogin</code>) in the project.
+  </p>
+
+  <div class="form-group">
+    {{ form.login_desktop.errors }}
+    <div class="grid-container">
+      <label class="slider-switch-container">
+        <div class="slider-switch">
+          {{ form.login_desktop }}
+          <span class="slider"></span>
+        </div>
+      </label>
+      <div class="help-text">
+        {{ form.login_desktop.help_text }}
+      </div>
+    </div>
+  </div>
+
+  <div class="form-group">
+    {{ form.viz_desktop.errors }}
+    <div class="grid-container">
+      <label class="slider-switch-container">
+        <div class="slider-switch">
+          {{ form.viz_desktop }}
+          <span class="slider"></span>
+        </div>
+      </label>
+      <div class="help-text">
+        {{ form.viz_desktop.help_text }}
+      </div>
+    </div>
+  </div>
+
+  <div class="form-group" id="viz_desktop_options">
+    <label for="{{ form.viz_desktop_instance_type.id_for_label }}">Visualization desktop machine type</label>
+    {{ form.viz_desktop_instance_type.errors }}
+    {{ form.viz_desktop_instance_type }}
+  </div>
+
   {% load form_extras %}
   <div class="table-responsive">
     <table class="table align-middle" id="container_registry_table">
@@ -765,6 +811,17 @@ function deletePartition(partitionId, row) {
   enableContainersCheckbox.addEventListener("change", toggleRegistrySection);
   // Initialize the correct state on page load:
   toggleRegistrySection();
+
+  // Show the visualization desktop's options only when it is enabled
+  const vizDesktopCheckbox = document.getElementById("id_viz_desktop");
+  const vizDesktopOptions = document.getElementById("viz_desktop_options");
+
+  function toggleVizDesktopOptions() {
+    vizDesktopOptions.style.display = vizDesktopCheckbox.checked ? "block" : "none";
+  }
+
+  vizDesktopCheckbox.addEventListener("change", toggleVizDesktopOptions);
+  toggleVizDesktopOptions();
 </script>
 
 <script>

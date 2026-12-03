@@ -31,6 +31,7 @@ from .views.containers import *
 from .views.workbench import *
 from .views.users import *
 from .views.vpc import *
+from .views.desktop_gateways import *
 from .views.filesystems import *
 from .views.gcpfilestore import *
 from .views.grafana import GrafanaProxyView, GrafanaView
@@ -48,6 +49,36 @@ urlpatterns = [
     path("credentials/", CredentialListView.as_view(), name="credentials"),
     path("clusters/", ClusterListView.as_view(), name="clusters"),
     path("vpc/", VPCListView.as_view(), name="vpcs"),
+    path(
+        "desktop-gateways/",
+        DesktopGatewayListView.as_view(),
+        name="desktop-gateways",
+    ),
+    path(
+        "desktop-gateways/create/",
+        DesktopGatewayCreateView1.as_view(),
+        name="desktop-gateway-create",
+    ),
+    path(
+        "desktop-gateways/create2/?credential=<int:credential>",
+        DesktopGatewayCreateView2.as_view(),
+        name="desktop-gateway-create2",
+    ),
+    path(
+        "desktop-gateways/<int:pk>/destroy/",
+        DesktopGatewayDestroyView.as_view(),
+        name="desktop-gateway-destroy",
+    ),
+    path(
+        "desktop-gateways/<int:pk>/log/",
+        DesktopGatewayLogView.as_view(),
+        name="desktop-gateway-log",
+    ),
+    path(
+        "desktop-gateways/<int:pk>/desktops/",
+        DesktopGatewayDesktopsView.as_view(),
+        name="desktop-gateway-desktops",
+    ),
     path("applications/", ApplicationListView.as_view(), name="applications"),
     path("jobs/", JobListView.as_view(), name="jobs"),
     path("benchmarks/", BenchmarkListView.as_view(), name="benchmarks"),
@@ -428,6 +459,16 @@ urlpatterns += [
 # Views for backend functions
 
 urlpatterns += [
+    path(
+        "backend/desktop-gateway-deploy/<int:pk>",
+        BackendDeployDesktopGateway.as_view(),
+        name="backend-desktop-gateway-deploy",
+    ),
+    path(
+        "backend/desktop-gateway-destroy/<int:pk>",
+        BackendDestroyDesktopGateway.as_view(),
+        name="backend-desktop-gateway-destroy",
+    ),
     path(
         "backend/vpc-create/<int:pk>",
         BackendCreateVPC.as_view(),

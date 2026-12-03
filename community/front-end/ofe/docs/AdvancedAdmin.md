@@ -110,6 +110,7 @@ Console.
    - Project IAM Admin
    - Notebooks Admin
    - Vertex AI administrator
+   - Certificate Manager Editor and IAP Policy Admin (remote desktop gateways)
 
 1. Click *Done* button.
 
@@ -147,7 +148,9 @@ for roleid in aiplatform.admin \
               serviceusage.serviceUsageConsumer \
               servicenetworking.networksAdmin \
               artifactregistry.admin \
-              cloudbuild.builds.builder; do \
+              cloudbuild.builds.builder \
+              certificatemanager.editor \
+              iap.admin; do \
      gcloud projects add-iam-policy-binding <PROJECT_ID> \
       --member="serviceAccount:<SERVICE_ACCOUNT_NAME>@<PROJECT_ID>.iam.gserviceaccount.com" \
       --role="roles/$roleid"; \

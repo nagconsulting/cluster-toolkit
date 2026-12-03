@@ -125,11 +125,16 @@ def _load_clusterinfo():
         ComputeInstance=mock.MagicMock(),
         ContainerRegistry=mock.MagicMock(),
     )
-    for name in ("c2", "cloud_info"):
+    for name in ("c2", "cloud_info", "desktop_gateway"):
         stubs[f"ofe_stub.cluster_manager.{name}"] = mock.MagicMock()
     stubs["ofe_stub.grafana"] = mock.MagicMock()
     stubs.update(
         {
+            "allauth": _package("allauth"),
+            "allauth.socialaccount": _package("allauth.socialaccount"),
+            "allauth.socialaccount.models": _module(
+                "allauth.socialaccount.models", SocialAccount=mock.MagicMock()
+            ),
             "django": _package("django"),
             "django.template": _module(
                 "django.template", engines=mock.MagicMock()

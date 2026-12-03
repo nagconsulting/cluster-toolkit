@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """ forms.py """
+import json
 import logging
 
 from django import forms
@@ -149,6 +150,10 @@ class ClusterForm(forms.ModelForm):
             "login_node_disk_type",
             self.instance.login_node_disk_type
         )
+        prep_dynamic_select(
+            "viz_desktop_instance_type",
+            self.instance.viz_desktop_instance_type
+        )
 
         # If cluster is running make some of form field ready only.
         if self.instance.status == "r":
@@ -185,6 +190,9 @@ class ClusterForm(forms.ModelForm):
             "use_bigquery",
             "use_containers",
             "enable_slurm_auth",
+            "login_desktop",
+            "viz_desktop",
+            "viz_desktop_instance_type",
         )
 
         widgets = {
@@ -230,7 +238,21 @@ class ClusterForm(forms.ModelForm):
             "use_bigquery": forms.CheckboxInput(attrs={"class": "required checkbox"}),
             "use_containers": forms.CheckboxInput(attrs={"class": "required checkbox"}),
             "enable_slurm_auth": forms.CheckboxInput(attrs={"class": "required checkbox"}),
+            "login_desktop": forms.CheckboxInput(attrs={"class": "checkbox"}),
+            "viz_desktop": forms.CheckboxInput(attrs={"class": "checkbox"}),
+            "viz_desktop_instance_type": forms.Select(
+                attrs={"class": "form-control machine_type_select"}
+            ),
         }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get("login_desktop") and not cleaned_data.get("num_login_nodes"):
+            self.add_error(
+                "login_desktop",
+                "A login node desktop needs at least one login node.",
+            )
+        return cleaned_data
 
 
 class ClusterMountPointForm(forms.ModelForm):
@@ -939,6 +961,58 @@ class BenchmarkForm(forms.ModelForm):
             "name": forms.TextInput(attrs={"class": "form-control"}),
             "description": forms.Textarea(attrs={"class": "form-control"}),
         }
+
+
+class DesktopGatewayForm(forms.ModelForm):
+    """A project's remote desktop gateway: one per project."""
+
+    address = forms.ChoiceField(
+        widget=forms.Select(attrs={"class": "form-control"}),
+        help_text=(
+            "A reserved, unused global external IPv4 address in the "
+            "credential's project. Reserve one with: gcloud compute addresses "
+            "create NAME --global"
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Only the credential's own project's addresses are offered, so a
+        # valid choice is always in that project.
+        self.fields["address"].choices = [
+            ("", "Select a reserved global address")
+        ] + [
+            (address, f"{name} - {address}")
+            for address, name in kwargs["initial"]["addresses"]
+        ]
+
+    class Meta:
+        model = DesktopGateway
+
+        fields = ("cloud_credential", "domain", "address")
+
+        widgets = {
+            "cloud_credential": forms.Select(
+                attrs={"class": "form-control", "disabled": True}
+            ),
+            "domain": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "desktops.example.com"}
+            ),
+        }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        credential = cleaned_data.get("cloud_credential")
+        if credential:
+            project_id = json.loads(credential.detail).get("project_id")
+            existing = DesktopGateway.objects.exclude(status="d").exclude(
+                pk=self.instance.pk
+            )
+            if any(gateway.project_id == project_id for gateway in existing):
+                raise ValidationError(
+                    f"Project {project_id} already has a desktop gateway."
+                )
+        return cleaned_data
 
 
 class VPCForm(forms.ModelForm):

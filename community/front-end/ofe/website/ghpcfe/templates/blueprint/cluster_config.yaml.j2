@@ -81,6 +81,8 @@ deployment_groups:
 
 {{ cloudsql_yaml | safe }}
 
+{{ desktops_yaml | safe }}
+
   - source: community/modules/scheduler/schedmd-slurm-gcp-v6-controller
     kind: terraform
     id: slurm_controller
@@ -112,10 +114,17 @@ deployment_groups:
         #!/bin/bash
         echo "******************************************** CALLING CONTROLLER STARTUP"
         gcloud storage cat gs://{{ startup_bucket }}/clusters/{{ cluster.id }}/bootstrap_controller.sh | bash
+{% if login_desktop %}
+      # The login bootstrap runs first within the desktop's startup script,
+      # and the two together outlast the 300 second default.
+      login_startup_script: $(login_desktop_startup.startup_script)
+      login_startup_scripts_timeout: 1800
+{% else %}
       login_startup_script: |
         #!/bin/bash
         echo "******************************************** CALLING LOGIN STARTUP"
         gcloud storage cat gs://{{ startup_bucket }}/clusters/{{ cluster.id }}/bootstrap_login.sh | bash
+{% endif %}
     use:
     - slurm_login
 {{ controller_uses | safe }}
@@ -139,3 +148,9 @@ deployment_groups:
         - https://www.googleapis.com/auth/monitoring.write
         - https://www.googleapis.com/auth/logging.write
         - https://www.googleapis.com/auth/devstorage.read_write
+{% if login_desktop %}
+      tags:
+      - {{ desktop_tag }}
+{% endif %}
+
+{{ desktop_backends_yaml | safe }}

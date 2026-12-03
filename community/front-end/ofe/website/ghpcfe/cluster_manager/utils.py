@@ -81,6 +81,7 @@ TERRAFORM_STATE_PREFIXES = {
     "vpc": "vpcs/vpc_{id}",
     "workbench": "workbenches/workbench_{id}",
     "image": "images/image_{id}",
+    "desktop_gateway": "desktop_gateways/gateway_{id}",
 }
 
 

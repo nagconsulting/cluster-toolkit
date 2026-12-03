@@ -1,0 +1,66 @@
+{% comment %}
+Copyright 2026 "Google LLC"
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+{% endcomment %}
+
+blueprint_name: {{ deployment_name }}
+
+vars:
+  project_id: {{ project_id }}
+  deployment_name: {{ deployment_name }}
+  labels:
+    created_by: {{ site_name }}
+
+deployment_groups:
+# Created once and kept: the wildcard certificate is authorised by a DNS
+# record, which would change if the authorisation were recreated.
+# Each group has its own state: one explicit prefix for the whole blueprint
+# would put both groups' state in one object.
+- group: certificate
+  terraform_backend:
+    type: gcs
+    configuration:
+      bucket: {{ state_bucket }}
+      prefix: {{ state_prefix }}/certificate
+  modules:
+  - id: desktop_certificate
+    source: community/modules/network/managed-certificate
+    outputs:
+    - dns_records
+    settings:
+      name: {{ deployment_name }}
+      domains:
+      - "*.{{ gateway.domain }}"
+
+# Applied whenever the desktop routes change, and destroyed while there are
+# none: a URL map needs at least one backend service.
+- group: lb
+  terraform_backend:
+    type: gcs
+    configuration:
+      bucket: {{ state_bucket }}
+      prefix: {{ state_prefix }}/lb
+  modules:
+  - id: desktop_lb
+    source: community/modules/network/ext-app-lb
+    settings:
+      name: {{ deployment_name }}
+      address: {{ gateway.address }}
+      # managed-certificate's certificate_map, built here because OFE applies
+      # each group on its own.
+      certificate_map: projects/{{ project_id }}/locations/global/certificateMaps/{{ deployment_name }}
+      routes:{% if not routes %} []{% endif %}
+{% for route in routes %}      - host: {{ route.host }}
+        backend_service: {{ route.backend_service }}
+{% endfor %}

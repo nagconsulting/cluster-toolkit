@@ -304,21 +304,18 @@ class ClusterUpdateView(LoginRequiredMixin, UpdateView):
         return self.region_info
 
     def get_container_registry_formset(self, **kwargs):
-        existing_registries = ContainerRegistry.objects.filter(cluster=self.object)
-
-        if not existing_registries.exists():
-            # Create a default registry if needed
-            default_registry = ContainerRegistry(
-                cluster=self.object,
-                # Defaults?
-            )
-            default_registry.save()
-
+        # At least one row, but nothing is saved here: a cluster without
+        # registries gets an unsaved blank row, and form_valid validates and
+        # saves the rows only when containers are enabled. (Saving a blank
+        # registry on every render left one on clusters that never use
+        # containers.)
         ContainerRegistryFormSet = inlineformset_factory(
             Cluster,
             ContainerRegistry,
             form=ContainerRegistryForm,
             extra=0,
+            min_num=1,
+            validate_min=True,
             can_delete=True
         )
 

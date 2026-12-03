@@ -528,7 +528,7 @@ rm -f tf/.tkfe.lock 2>/dev/null
 
 # -- The Terraform state bucket is NOT destroyed here unless
 #    --delete-state-bucket was given and it was checked empty above. It holds
-#    the state of the clusters, filesystems, networks, images and workbenches
+#    the state of the clusters, filesystems, networks, images and gateways
 #    this FrontEnd provisioned; destroying it would leave any that are still
 #    running impossible to remove with Terraform.
 #

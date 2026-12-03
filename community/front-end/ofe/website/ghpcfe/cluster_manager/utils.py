@@ -79,7 +79,6 @@ TERRAFORM_STATE_PREFIXES = {
     "cluster": "clusters/cluster_{id}",
     "filesystem": "fs/fs_{id}",
     "vpc": "vpcs/vpc_{id}",
-    "workbench": "workbenches/workbench_{id}",
     "image": "images/image_{id}",
     "desktop_gateway": "desktop_gateways/gateway_{id}",
 }
@@ -147,9 +146,9 @@ def get_terraform_state_bucket():
 def write_backend_tf(target_dir, prefix):
     """Write a GCS backend configuration into a Terraform working directory.
 
-    For the resources copied from infrastructure_files/ (workbenches);
-    Cluster Toolkit deployments get their backend from
-    `terraform_backend_defaults` in the blueprint.
+    Used by script/migrate_tf_state_to_gcs.sh for resources created before
+    state moved to the bucket; Cluster Toolkit deployments get their backend
+    from the blueprint.
 
     A file, unlike `-backend-config` at init, is found by every later
     terraform invocation in the directory, including ones that re-enter a
@@ -316,9 +315,6 @@ def get_terraform_state(target_dir, extra_env=None):
 
     This contacts the backend, so `extra_env` must carry
     GOOGLE_APPLICATION_CREDENTIALS for the resource's provisioning credential.
-
-    Not run through run_terraform(): it inserts -no-color directly after the
-    command word, which `terraform state pull` rejects.
     """
     result = subprocess.run(
         ["terraform", "state", "pull"],
@@ -336,11 +332,9 @@ def get_terraform_state(target_dir, extra_env=None):
         ) from err
 
 
-# Terraform commands that take the state lock. With the GCS backend a second
-# operation on one resource finds the lock held, and Terraform's default
-# -lock-timeout of 0 makes it fail at once instead of waiting for the first.
-TERRAFORM_LOCKING_COMMANDS = ("plan", "apply", "destroy", "import", "refresh")
-# A cluster create or destroy can hold the lock for 20-40 minutes, so a
+# With the GCS backend a second operation on one resource finds the state lock
+# held, and Terraform's default -lock-timeout of 0 makes it fail at once
+# instead of waiting for the first. A cluster create or destroy can hold the lock for 20-40 minutes, so a
 # shorter wait would still fail behind one.
 TERRAFORM_LOCK_TIMEOUT = "45m"
 
@@ -521,17 +515,9 @@ _LOCK_INFO_LINE = re.compile(
 )
 
 
-def _raise_if_lock_timeout(err, target_dir, log_err_fn, credentials_file):
-    """Turn a run that timed out waiting for the state lock into a clear error."""
-    try:
-        stderr = Path(log_err_fn).read_text(errors="replace")
-    except OSError:
-        return
-    _raise_if_lock_timeout_in(err, target_dir, stderr, credentials_file)
-
-
 def _raise_if_lock_timeout_in(err, target_dir, output, credentials_file):
-    """_raise_if_lock_timeout for output already read."""
+    """Turn a run that timed out waiting for the state lock into a clear
+    error, from the run's output."""
     if "Error acquiring the state lock" not in output:
         return
     info = {}
@@ -589,61 +575,9 @@ def _use_isolated_gcloud_config(target_dir, env):
         )
 
 
-def run_terraform(target_dir, command, arguments=None, extra_env=None):
-
-    arguments = arguments if arguments else []
-    extra_env = extra_env if extra_env else {}
-
-    cmdline = ["terraform", command, "-no-color"]
-    # Never prompt: these run unattended, and a prompt (e.g. init asking to
-    # migrate state after a backend change) would block forever. With
-    # -input=false, Terraform fails with its message instead.
-    if command in ("init", "plan", "apply", "destroy", "import", "refresh"):
-        cmdline.append("-input=false")
-    if command in TERRAFORM_LOCKING_COMMANDS:
-        cmdline.append(f"-lock-timeout={TERRAFORM_LOCK_TIMEOUT}")
-    cmdline.extend(arguments)
-    if command in ["apply", "destroy"]:
-        cmdline.append("-auto-approve")
-
-    log_out_fn = Path(target_dir) / f"terraform_{command}_log.stdout"
-    log_err_fn = Path(target_dir) / f"terraform_{command}_log.stderr"
-
-    new_env = _terraform_env(extra_env)
-
-    if command in TERRAFORM_LOCKING_COMMANDS:
-        _check_stale_state_lock(
-            target_dir, cmdline, new_env.get("GOOGLE_APPLICATION_CREDENTIALS")
-        )
-
-    if command in ("apply", "destroy"):
-        _use_isolated_gcloud_config(target_dir, new_env)
-
-    with log_out_fn.open("wb") as log_out:
-        with log_err_fn.open("wb") as log_err:
-            try:
-                subprocess.run(
-                    cmdline,
-                    cwd=target_dir,
-                    env=new_env,
-                    stdout=log_out,
-                    stderr=log_err,
-                    check=True,
-                )
-            except subprocess.CalledProcessError as err:
-                if command in TERRAFORM_LOCKING_COMMANDS:
-                    log_err.flush()
-                    _raise_if_lock_timeout(
-                        err, target_dir, log_err_fn,
-                        new_env.get("GOOGLE_APPLICATION_CREDENTIALS"),
-                    )
-                raise
-
-    return (log_out_fn, log_err_fn)
-
-# Every OFE blueprint (clusters, filesystems, images, networks) is created,
-# deployed and destroyed through gcluster; OFE no longer drives Terraform or
-# Packer for them. Only workbenches still use run_terraform() directly.
+# Every OFE blueprint (clusters, filesystems, images, networks, desktop
+# gateways) is created, deployed and destroyed through gcluster; OFE does not
+# drive Terraform or Packer itself.
 # The gcluster binary `make` builds at the root of the Toolkit checkout OFE
 # runs from (g_baseDir is <root>/community/front-end/ofe). `ghpc` is only a
 # backward-compatible symlink to it.
@@ -654,7 +588,7 @@ GCLUSTER_LOG = "gcluster.log"
 # gcluster runs Terraform without -lock-timeout. Terraform reads extra
 # arguments for each subcommand from TF_CLI_ARGS_<subcommand>, and gcluster
 # deploys and destroys with `plan` then `apply`, so these give its runs the
-# same wait for a held state lock as run_terraform.
+# same wait for a held state lock.
 _GCLUSTER_LOCK_ENV = {
     f"TF_CLI_ARGS_{command}": f"-lock-timeout={TERRAFORM_LOCK_TIMEOUT}"
     for command in ("plan", "apply")

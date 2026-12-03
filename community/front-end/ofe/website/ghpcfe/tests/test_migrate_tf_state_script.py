@@ -194,14 +194,6 @@ class MigrateScriptBackupTests(unittest.TestCase):
         self.assertEqual((vpc / BACKUP_NAME).read_text(), STATE)
         self.assertIn(f'prefix = "{NAMESPACE}/vpcs/vpc_1"', (vpc / "backend.tf").read_text())
 
-    def test_template_workbench_backup_is_kept_in_resource_dir(self):
-        workbench, working_dir = self._resource("workbenches/workbench_10", "terraform/google")
-        res = self._run("--yes")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual((workbench / BACKUP_NAME).read_text(), STATE)
-        self.assertFalse((working_dir / BACKUP_NAME).exists())
-        self.assertTrue((working_dir / "backend.tf").exists())
-
     def test_backup_survives_toolkit_replacing_deployment_groups(self):
         cluster, working_dir = self._resource(
             "clusters/cluster_5", "c5/primary", generated=True

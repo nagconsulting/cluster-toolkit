@@ -902,17 +902,6 @@ def gcs_get_blob(bucket, path):
     return gcs_bucket.blob(path)
 
 
-def get_gcp_workbench_region_zone_info(
-    credentials, service="notebooks", api_version="v1"
-):
-
-    (project, nb) = _get_gcp_client(credentials, service, api_version)
-    request = nb.projects().locations().list(name=f"projects/{project}")
-    result = request.execute()
-    locations = [x["locationId"] for x in result["locations"]]
-    return locations
-
-
 def get_gcp_filestores(credentials):
     """Returns an array of Filestore instance information
     E.g.

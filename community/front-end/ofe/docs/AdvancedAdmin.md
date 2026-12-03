@@ -108,8 +108,6 @@ Console.
    - Create Service Accounts
    - Delete Service Accounts
    - Project IAM Admin
-   - Notebooks Admin
-   - Vertex AI administrator
    - Certificate Manager Editor and IAP Policy Admin (remote desktop gateways)
 
 1. Click *Done* button.
@@ -132,13 +130,11 @@ To create a service account with the basic required roles:
 
 ```bash
 gcloud iam service-accounts create <SERVICE_ACCOUNT_NAME>
-for roleid in aiplatform.admin \
-              compute.admin \
+for roleid in compute.admin \
               storage.admin \
               file.editor \
               iam.serviceAccountAdmin \
               iam.serviceAccountUser \
-              notebooks.admin \
               resourcemanager.projectIamAdmin \
               monitoring.viewer \
               pubsub.admin \
@@ -283,5 +279,4 @@ service account created within it, as covered above), needs the following APIs:
  Cloud OS Login API
  Cloud Filestore API
  Cloud Billing API
- Vertex AI API
 ```

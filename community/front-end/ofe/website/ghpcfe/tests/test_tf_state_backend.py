@@ -31,7 +31,6 @@ stubbed.
 
 import importlib.util
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -75,7 +74,6 @@ class TerraformStatePrefixTests(unittest.TestCase):
             "cluster": "clusters/cluster_7",
             "filesystem": "fs/fs_7",
             "vpc": "vpcs/vpc_7",
-            "workbench": "workbenches/workbench_7",
             "image": "images/image_7",
             "desktop_gateway": "desktop_gateways/gateway_7",
         }
@@ -112,8 +110,7 @@ class TerraformStatePrefixTests(unittest.TestCase):
         # Every resource type the front end provisions with Terraform.
         self.assertEqual(
             set(utils.TERRAFORM_STATE_PREFIXES),
-            {"cluster", "filesystem", "vpc", "workbench", "image",
-             "desktop_gateway"},
+            {"cluster", "filesystem", "vpc", "image", "desktop_gateway"},
         )
 
     def test_prefixes_are_distinct(self):
@@ -218,32 +215,6 @@ class GetTerraformStateTests(unittest.TestCase):
                 utils.get_terraform_state("/some/dir")
 
 
-class RunTerraformInputTests(unittest.TestCase):
-    """Unattended terraform runs must never wait for input.
-
-    A backend change (e.g. the first init of a resource created before state
-    moved to GCS) makes `terraform init` ask whether to migrate state. Without
-    -input=false that prompt blocks the provisioning task forever; with it,
-    Terraform fails and says why. validate and output reject the flag.
-    """
-
-    def _cmdline(self, command):
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(subprocess, "run") as run:
-                utils.run_terraform(tmp, command)
-        return run.call_args.args[0]
-
-    def test_prompting_commands_get_input_false(self):
-        for command in ("init", "plan", "apply", "destroy"):
-            with self.subTest(command=command):
-                self.assertIn("-input=false", self._cmdline(command))
-
-    def test_commands_without_the_flag_do_not_get_it(self):
-        for command in ("validate", "output"):
-            with self.subTest(command=command):
-                self.assertNotIn("-input=false", self._cmdline(command))
-
-
 class BlueprintBackendTests(unittest.TestCase):
     """Cluster Toolkit blueprints carry terraform_backend_defaults.
 
@@ -330,19 +301,8 @@ class DesktopGatewayBackendTests(unittest.TestCase):
         self.assertIn('terraform_state_prefix(\n                    "desktop_gateway"', text)
 
 
-class RawTemplateBackendTests(unittest.TestCase):
-    """Workbenches get their backend written at copy time."""
-
-    def test_backend_written_after_template_copy(self):
-        for name in ("workbenchinfo.py",):
-            with self.subTest(module=name):
-                text = (CLUSTER_MANAGER / name).read_text()
-                self.assertIn("write_backend_tf(", text)
-                self.assertLess(
-                    text.index("shutil.copytree"),
-                    text.index("write_backend_tf("),
-                    "backend must be written before any terraform init",
-                )
+class NoLocalStateTests(unittest.TestCase):
+    """State is in the bucket; nothing reads a local terraform.tfstate."""
 
     def test_no_module_reads_a_local_state_file(self):
         for path in CLUSTER_MANAGER.glob("*.py"):
@@ -357,40 +317,6 @@ class RawTemplateBackendTests(unittest.TestCase):
                     self.assertNotIn(
                         'terraform.tfstate"', line,
                         f"{path.name} still references a local state file",
-                    )
-
-
-class TerraformInitCredentialsTests(unittest.TestCase):
-    """`terraform init` must authenticate as the provisioning credential.
-
-    A GCS backend is contacted during init, so without
-    GOOGLE_APPLICATION_CREDENTIALS Terraform falls back to application default
-    credentials -- on the server, the front end's own service account, a
-    different identity from the one that provisions the resource and possibly
-    in a different project.
-    """
-
-    # Only workbenches still run Terraform directly; every blueprint goes
-    # through gcluster (utils.run_gcluster), which passes the credential.
-    PROVISIONING_MODULES = ("workbenchinfo.py",)
-
-    def test_every_init_passes_credentials(self):
-        # Matches a run_terraform(..., "init" ...) call and the rest of its
-        # argument list, across line breaks.
-        call = re.compile(
-            r"run_terraform\((?P<args>[^()]*?\"init\"[^()]*?)\)", re.S
-        )
-        for name in self.PROVISIONING_MODULES:
-            text = (CLUSTER_MANAGER / name).read_text()
-            calls = list(call.finditer(text))
-            self.assertTrue(calls, f"no terraform init call found in {name}")
-            for match in calls:
-                with self.subTest(module=name):
-                    self.assertIn(
-                        "extra_env",
-                        match.group("args"),
-                        f"{name}: terraform init must pass extra_env, or it "
-                        "will contact the state bucket as the wrong identity",
                     )
 
 
@@ -481,34 +407,6 @@ class FilesystemBlueprintYamlTests(unittest.TestCase):
         self.assertEqual(len(doc["deployment_groups"]), 1)
 
 
-class RunTerraformLockTimeoutTests(unittest.TestCase):
-    """A second operation on one resource waits for the state lock.
-
-    Terraform's default -lock-timeout is 0, so without the flag a second
-    operation fails at once with "Error acquiring the state lock". Only the
-    commands that take the lock get it.
-    """
-
-    def _cmdline(self, command):
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(subprocess, "run") as run:
-                utils.run_terraform(tmp, command)
-        return run.call_args.args[0]
-
-    def test_locking_commands_get_lock_timeout(self):
-        for command in ("plan", "apply", "destroy", "import", "refresh"):
-            with self.subTest(command=command):
-                self.assertIn("-lock-timeout=45m", self._cmdline(command))
-
-    def test_other_commands_do_not_get_it(self):
-        for command in ("init", "validate", "output"):
-            with self.subTest(command=command):
-                self.assertFalse(
-                    any(a.startswith("-lock-timeout") for a in
-                        self._cmdline(command))
-                )
-
-
 class StaleStateLockTests(unittest.TestCase):
     """A provably stale lock fails fast with the recovery command.
 
@@ -569,10 +467,15 @@ class StaleStateLockTests(unittest.TestCase):
         client.bucket.return_value.get_blob.return_value = blob
         return client
 
-    def _run(self, client, command="plan"):
-        with mock.patch.object(utils, "_gcs_client", return_value=client):
-            with mock.patch.object(subprocess, "run") as run:
-                utils.run_terraform(self.dir, command, extra_env=self.env)
+    def _run(self, client=None):
+        """The check, then a stand-in for the Terraform run it guards
+        (called once if the check lets it run)."""
+        run = mock.MagicMock()
+        patch = mock.patch.object(utils, "_gcs_client", return_value=client) if client is not None \
+            else mock.patch.object(utils, "_gcs_client", side_effect=AssertionError("not checked"))
+        with patch:
+            utils._check_stale_state_lock(self.dir, ["terraform", "plan"], self.creds)
+        run()
         return run
 
     def test_no_lock_object_runs_terraform(self):
@@ -587,7 +490,6 @@ class StaleStateLockTests(unittest.TestCase):
     def test_lock_held_by_another_host_runs_and_waits(self):
         run = self._run(self._client("gcluster@other-server"))
         run.assert_called_once()
-        self.assertIn("-lock-timeout=45m", run.call_args.args[0])
 
     def test_lock_held_by_live_process_here_runs(self):
         self.terraform_running_in.return_value = True
@@ -628,35 +530,20 @@ class StaleStateLockTests(unittest.TestCase):
         with mock.patch.object(
             utils, "_gcs_client", side_effect=RuntimeError("storage down")
         ):
-            with mock.patch.object(subprocess, "run") as run:
-                with self.assertLogs(utils.logger, "WARNING") as logs:
-                    utils.run_terraform(self.dir, "plan", extra_env=self.env)
-        run.assert_called_once()
+            with self.assertLogs(utils.logger, "WARNING") as logs:
+                utils._check_stale_state_lock(self.dir, ["terraform", "plan"], self.creds)
         self.assertIn("storage down", "\n".join(logs.output))
 
     def test_non_gcs_backend_skips_check(self):
         self._write_backend("local")
-        with mock.patch.object(utils, "_gcs_client") as gcs_client:
-            with mock.patch.object(subprocess, "run") as run:
-                utils.run_terraform(self.dir, "plan", extra_env=self.env)
-        gcs_client.assert_not_called()
-        run.assert_called_once()
+        self._run().assert_called_once()
 
     def test_missing_backend_record_skips_check(self):
         (self.dir / ".terraform" / "terraform.tfstate").unlink()
-        with mock.patch.object(utils, "_gcs_client") as gcs_client:
-            with mock.patch.object(subprocess, "run") as run:
-                utils.run_terraform(self.dir, "plan", extra_env=self.env)
-        gcs_client.assert_not_called()
-        run.assert_called_once()
+        self._run().assert_called_once()
 
-    def test_non_locking_command_skips_check(self):
-        with mock.patch.object(utils, "_gcs_client") as gcs_client:
-            self._run(gcs_client, "init")
-        gcs_client.assert_not_called()
-
-    def test_lock_timeout_is_reported_from_stderr(self):
-        stderr = (
+    def test_lock_timeout_is_reported_from_output(self):
+        output = (
             "\nError: Error acquiring the state lock\n\n"
             "Error message: writing \"gs://state-bkt/ns/vpcs/vpc_1/"
             "default.tflock\" failed: googleapi: Error 412\n"
@@ -669,44 +556,20 @@ class StaleStateLockTests(unittest.TestCase):
             "  Created:   2026-10-15 22:16:03.123456789 +0000 UTC\n"
             "  Info:\n"
         )
-
-        def fail(cmdline, **kwargs):
-            kwargs["stderr"].write(stderr.encode())
-            raise subprocess.CalledProcessError(1, cmdline)
-
-        with mock.patch.object(
-            utils, "_gcs_client", return_value=self._client(None)
-        ):
-            with mock.patch.object(subprocess, "run", side_effect=fail):
-                with self.assertLogs(utils.logger, "ERROR"):
-                    with self.assertRaises(
-                        utils.TerraformStateLockError
-                    ) as ctx:
-                        utils.run_terraform(
-                            self.dir, "plan", extra_env=self.env
-                        )
+        err = subprocess.CalledProcessError(1, ["terraform", "plan"])
+        with mock.patch.object(utils, "_gcs_client", return_value=self._client(None)):
+            with self.assertLogs(utils.logger, "ERROR"):
+                with self.assertRaises(utils.TerraformStateLockError) as ctx:
+                    utils._raise_if_lock_timeout_in(err, self.dir, output, self.creds)
         message = str(ctx.exception)
         self.assertIn("waited 45m", message)
         self.assertIn("gcluster@other-server", message)
         self.assertIn("terraform force-unlock -force 1760566999000001", message)
-        self.assertIsInstance(
-            ctx.exception.__cause__, subprocess.CalledProcessError
-        )
+        self.assertIs(ctx.exception.__cause__, err)
 
-    def test_other_failures_are_reraised_unchanged(self):
-        original = subprocess.CalledProcessError(1, ["terraform", "plan"])
-
-        def fail(cmdline, **kwargs):
-            kwargs["stderr"].write(b"Error: Invalid reference\n")
-            raise original
-
-        with mock.patch.object(
-            utils, "_gcs_client", return_value=self._client(None)
-        ):
-            with mock.patch.object(subprocess, "run", side_effect=fail):
-                with self.assertRaises(subprocess.CalledProcessError) as ctx:
-                    utils.run_terraform(self.dir, "plan", extra_env=self.env)
-        self.assertIs(ctx.exception, original)
+    def test_other_failures_are_left_alone(self):
+        err = subprocess.CalledProcessError(1, ["terraform", "plan"])
+        utils._raise_if_lock_timeout_in(err, self.dir, "Error: Invalid reference\n", self.creds)
 
     def test_error_is_a_called_process_error(self):
         err = utils.TerraformStateLockError(["terraform", "plan"], "locked")

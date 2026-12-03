@@ -126,7 +126,6 @@ prefix_for_dir() {
 	clusters/cluster_*) kind=cluster id=${rel#clusters/cluster_} ;;
 	fs/fs_*) kind=filesystem id=${rel#fs/fs_} ;;
 	vpcs/vpc_*) kind=vpc id=${rel#vpcs/vpc_} ;;
-	workbenches/workbench_*) kind=workbench id=${rel#workbenches/workbench_} ;;
 	images/image_*) kind=image id=${rel#images/image_} ;;
 	*) return 1 ;;
 	esac
@@ -174,7 +173,7 @@ backup_for_dir() {
 	local rel=${dir#"${BASE_DIR}/"}
 
 	case ${rel} in
-	clusters/cluster_* | fs/fs_* | vpcs/vpc_* | workbenches/workbench_* | images/image_*) ;;
+	clusters/cluster_* | fs/fs_* | vpcs/vpc_* | images/image_*) ;;
 	*) return 1 ;;
 	esac
 	local kind_dir=${rel%%/*}
@@ -412,7 +411,7 @@ else
 		d=$(dirname "${state_file}")
 		[[ " ${dirs[*]} " == *" ${d} "* ]] || dirs+=("${d}")
 	done < <(find "${BASE_DIR}"/clusters "${BASE_DIR}"/fs "${BASE_DIR}"/vpcs \
-		"${BASE_DIR}"/images "${BASE_DIR}"/workbenches \
+		"${BASE_DIR}"/images \
 		\( -name .ghpc -o -name .terraform \) -prune -o \
 		-type f \( -name terraform.tfstate -o -name terraform.tfstate.migration-incomplete \) \
 		-print 2>/dev/null | sort -u)

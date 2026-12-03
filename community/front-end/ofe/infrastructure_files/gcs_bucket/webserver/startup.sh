@@ -282,7 +282,6 @@ sudo su - gcluster -c /bin/bash <<EOF
   python manage.py custom_setup_command $GOOGLE_CLIENT_ID $GOOGLE_CLIENT_SECRET ${SERVER_HOSTNAME:-${SERVER_IP_ADDRESS}}
   printf "\nSet up static contents..."
   python manage.py collectstatic
-  python manage.py seed_workbench_presets
   popd
 
   printf "\nUpdating nginx config...\n"

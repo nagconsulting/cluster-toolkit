@@ -213,9 +213,8 @@ class StartVpcTests(unittest.TestCase):
 
         with mock.patch.object(
             utils, "run_gcluster", side_effect=run
-        ) as run_gcluster, mock.patch.object(utils, "run_terraform") as tf:
+        ) as run_gcluster:
             vpc_module.start_vpc(vpc)
-        tf.assert_not_called()
         return run_gcluster
 
     def test_deploy_failure_marks_vpc_unknown_not_creating(self):
@@ -390,12 +389,10 @@ class StartVpcTests(unittest.TestCase):
         vpc, _ = _fake_vpc(cloud_state="m")
         vpc.cloud_id = "net-abc123"
         (self.dir / "net-abc123").mkdir()
-        with mock.patch.object(utils, "run_gcluster") as run_gcluster, \
-                mock.patch.object(utils, "run_terraform") as tf:
+        with mock.patch.object(utils, "run_gcluster") as run_gcluster:
             vpc_module.destroy_vpc(vpc)
         self.assertEqual(run_gcluster.call_args.args[1:3],
                          ("destroy", "net-abc123"))
-        tf.assert_not_called()
         self.assertEqual(vpc.cloud_state, "xm")
 
     def test_psa_blocked_destroy_is_recognised_from_the_log(self):

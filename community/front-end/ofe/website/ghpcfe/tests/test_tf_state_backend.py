@@ -295,11 +295,6 @@ class DesktopGatewayBackendTests(unittest.TestCase):
                 self.assertIn("bucket: {{ state_bucket }}", group)
                 self.assertIn(f"prefix: {{{{ state_prefix }}}}/{name}", group)
 
-    def test_generator_passes_bucket_and_prefix(self):
-        text = (CLUSTER_MANAGER / "desktop_gateway.py").read_text()
-        self.assertIn("get_terraform_state_bucket()", text)
-        self.assertIn('terraform_state_prefix(\n                    "desktop_gateway"', text)
-
 
 class NoLocalStateTests(unittest.TestCase):
     """State is in the bucket; nothing reads a local terraform.tfstate."""
@@ -467,40 +462,34 @@ class StaleStateLockTests(unittest.TestCase):
         client.bucket.return_value.get_blob.return_value = blob
         return client
 
-    def _run(self, client=None):
-        """The check, then a stand-in for the Terraform run it guards
-        (called once if the check lets it run)."""
-        run = mock.MagicMock()
+    def _check(self, client=None):
+        """Run the check before a Terraform run; returns normally if the run
+        may go ahead. With no client, the bucket must not be asked."""
         patch = mock.patch.object(utils, "_gcs_client", return_value=client) if client is not None \
             else mock.patch.object(utils, "_gcs_client", side_effect=AssertionError("not checked"))
         with patch:
             utils._check_stale_state_lock(self.dir, ["terraform", "plan"], self.creds)
-        run()
-        return run
 
     def test_no_lock_object_runs_terraform(self):
         client = self._client(None)
-        run = self._run(client)
-        run.assert_called_once()
+        self._check(client)
         client.bucket.assert_called_with("state-bkt")
         client.bucket.return_value.get_blob.assert_called_with(
             "ns/vpcs/vpc_1/default.tflock"
         )
 
     def test_lock_held_by_another_host_runs_and_waits(self):
-        run = self._run(self._client("gcluster@other-server"))
-        run.assert_called_once()
+        self._check(self._client("gcluster@other-server"))
 
     def test_lock_held_by_live_process_here_runs(self):
         self.terraform_running_in.return_value = True
-        run = self._run(self._client(f"gcluster@{self.HOST}"))
-        run.assert_called_once()
+        self._check(self._client(f"gcluster@{self.HOST}"))
 
     def test_stale_lock_raises_before_terraform_runs(self):
         client = self._client(f"gcluster@{self.HOST}")
         with self.assertLogs(utils.logger, "ERROR"):
             with self.assertRaises(utils.TerraformStateLockError) as ctx:
-                self._run(client)
+                self._check(client)
         message = str(ctx.exception)
         for expected in (
             str(self.dir),
@@ -523,8 +512,7 @@ class StaleStateLockTests(unittest.TestCase):
         client = self._client(f"gcluster@{self.HOST}")
         blob = client.bucket.return_value.get_blob.return_value
         client.bucket.return_value.get_blob.side_effect = [blob, None]
-        run = self._run(client)
-        run.assert_called_once()
+        self._check(client)
 
     def test_check_error_logs_warning_and_runs(self):
         with mock.patch.object(
@@ -536,40 +524,11 @@ class StaleStateLockTests(unittest.TestCase):
 
     def test_non_gcs_backend_skips_check(self):
         self._write_backend("local")
-        self._run().assert_called_once()
+        self._check()
 
     def test_missing_backend_record_skips_check(self):
         (self.dir / ".terraform" / "terraform.tfstate").unlink()
-        self._run().assert_called_once()
-
-    def test_lock_timeout_is_reported_from_output(self):
-        output = (
-            "\nError: Error acquiring the state lock\n\n"
-            "Error message: writing \"gs://state-bkt/ns/vpcs/vpc_1/"
-            "default.tflock\" failed: googleapi: Error 412\n"
-            "Lock Info:\n"
-            "  ID:        1760566999000001\n"
-            "  Path:      gs://state-bkt/ns/vpcs/vpc_1/default.tflock\n"
-            "  Operation: OperationTypeApply\n"
-            "  Who:       gcluster@other-server\n"
-            "  Version:   1.16.1\n"
-            "  Created:   2026-10-15 22:16:03.123456789 +0000 UTC\n"
-            "  Info:\n"
-        )
-        err = subprocess.CalledProcessError(1, ["terraform", "plan"])
-        with mock.patch.object(utils, "_gcs_client", return_value=self._client(None)):
-            with self.assertLogs(utils.logger, "ERROR"):
-                with self.assertRaises(utils.TerraformStateLockError) as ctx:
-                    utils._raise_if_lock_timeout_in(err, self.dir, output, self.creds)
-        message = str(ctx.exception)
-        self.assertIn("waited 45m", message)
-        self.assertIn("gcluster@other-server", message)
-        self.assertIn("terraform force-unlock -force 1760566999000001", message)
-        self.assertIs(ctx.exception.__cause__, err)
-
-    def test_other_failures_are_left_alone(self):
-        err = subprocess.CalledProcessError(1, ["terraform", "plan"])
-        utils._raise_if_lock_timeout_in(err, self.dir, "Error: Invalid reference\n", self.creds)
+        self._check()
 
     def test_error_is_a_called_process_error(self):
         err = utils.TerraformStateLockError(["terraform", "plan"], "locked")

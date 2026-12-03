@@ -61,7 +61,8 @@ deployment_groups:
   # (community/modules/iam/service-account-profiles). Account ids are
   # <deployment_name>-<name>, at most 30 characters, so names stay at 3.
   # Access to the OFE bucket and the command-and-control topic is granted by
-  # OFE after deploy (ClusterInfo._apply_service_account_permissions).
+  # OFE after deploy (ClusterInfo._apply_service_account_permissions), to the
+  # service_account_email outputs.
   - id: cmp_sa
     source: modules/project/service-account
     settings:
@@ -71,6 +72,7 @@ deployment_groups:
   - id: cmp_profile
     source: community/modules/iam/service-account-profiles
     use: [cmp_sa]
+    outputs: [service_account_email]
     settings:
       name: cmp
       profile: slurm-compute
@@ -84,6 +86,7 @@ deployment_groups:
   - id: lgn_profile
     source: community/modules/iam/service-account-profiles
     use: [lgn_sa]
+    outputs: [service_account_email]
     settings:
       name: lgn
 {% if desktop_tag %}
@@ -108,6 +111,7 @@ deployment_groups:
   - id: ctl_profile
     source: community/modules/iam/service-account-profiles
     use: [ctl_sa]
+    outputs: [service_account_email]
     settings:
       name: ctl
       profile: slurm-controller

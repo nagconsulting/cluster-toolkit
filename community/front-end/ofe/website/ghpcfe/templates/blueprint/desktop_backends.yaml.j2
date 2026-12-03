@@ -20,6 +20,7 @@ limitations under the License.
     - hpc_network
     settings:
       name: {{ login_backend }}
+      port: $(login_desktop.iap_listen_port)
       endpoints:
 {% for index in login_indexes %}      - instance: $(slurm_controller.slurm_login_instances[{{ index }}].name)
         ip_address: $(slurm_controller.slurm_login_instances[{{ index }}].network_interface[0].network_ip)
@@ -33,6 +34,7 @@ limitations under the License.
     - hpc_network
     settings:
       name: {{ viz_backend }}
+      port: $(viz_desktop.iap_listen_port)
       endpoints: $(viz_desktop.network_endpoints)
       iap_members:{% if not iap_members %} []{% endif %}
 {% for member in iap_members %}      - {{ member }}

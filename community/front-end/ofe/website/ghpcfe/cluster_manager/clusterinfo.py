@@ -408,6 +408,7 @@ class ClusterInfo:
         }
         context = {
             "cluster": self.cluster,
+            "targets": targets,
             "login_desktop": "login" in targets,
             "viz_desktop": "viz" in targets,
             "login_backend": self.cluster.desktop_backend_name("login"),
@@ -618,18 +619,17 @@ class ClusterInfo:
 
         return [model_from_tf(instance) for instance in tf_nodes]
 
-    # Per-role service accounts (cluster_config.yaml.j2). Names stay at 3
-    # characters: the account id <cloud_id>-<name> is limited to 30 and
-    # cloud_id to 26 (17-character cluster name + "-" + 8 hex).
-    _SA_NAMES = {"controller": "ctl", "login": "lgn", "compute": "cmp"}
+    # Each node role's service-account-profiles module in cluster_config.yaml.j2.
+    _SA_PROFILES = {"controller": "ctl_profile", "login": "lgn_profile",
+                    "compute": "cmp_profile"}
 
-    def _get_service_accounts(self):
-        """Each node role's service account, by the address the blueprint
-        gives it."""
-        project = json.loads(self.cluster.cloud_credential.detail)["project_id"]
+    def _get_service_accounts(self, tf_state):
+        """Each node role's service account, from its profile module's
+        service_account_email output."""
+        outputs = tf_state.get("outputs", {})
         return {
-            role: f"{self.cluster.cloud_id}-{name}@{project}.iam.gserviceaccount.com"
-            for role, name in self._SA_NAMES.items()
+            role: outputs[f"service_account_email_{module}"]["value"]
+            for role, module in self._SA_PROFILES.items()
         }
 
     def _uses_placement(self):
@@ -787,7 +787,7 @@ class ClusterInfo:
 
             # Apply Perms to the service accounts
             try:
-                service_accounts = self._get_service_accounts()
+                service_accounts = self._get_service_accounts(state)
                 self._apply_service_account_permissions(service_accounts)
             except Exception as e:
                 # Be nicer to the user and continue creating cluster

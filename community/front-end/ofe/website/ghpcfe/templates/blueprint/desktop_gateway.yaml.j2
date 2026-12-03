@@ -57,8 +57,9 @@ deployment_groups:
     settings:
       name: {{ deployment_name }}
       address: {{ gateway.address }}
-      # managed-certificate's certificate_map, built here because OFE applies
-      # each group on its own.
+      # managed-certificate's certificate_map. Not $(desktop_certificate...):
+      # `gcluster create -w` clears the outputs one group passes the next, so
+      # `deploy --only lb` could not read it.
       certificate_map: projects/{{ project_id }}/locations/global/certificateMaps/{{ deployment_name }}
       routes:{% if not routes %} []{% endif %}
 {% for route in routes %}      - host: {{ route.host }}

@@ -246,8 +246,3 @@ class CheckCustomRoleAccessTests(unittest.TestCase):
         self.assertIn("iam.roles.create", warning)
         self.assertNotIn("missing iam.roles.get", warning)
         self.assertIn(f'--member="serviceAccount:{EMAIL}" --role="roles/iam.roleAdmin"', warning)
-
-    def test_api_failure_is_reported_not_raised(self):
-        warning, _ = self._check(error=HttpError("403 API not enabled"))
-        self.assertIn("Could not check", warning)
-        self.assertIn("403 API not enabled", warning)

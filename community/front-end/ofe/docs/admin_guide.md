@@ -426,7 +426,7 @@ Before deploying, enable the Certificate Manager and Identity-Aware Proxy APIs
 in the project and configure its OAuth consent screen. Once it is deployed,
 create the two DNS records the *IAP Gateways* page lists: a wildcard `A`
 record for the address, and a `CNAME` that authorises the gateway's wildcard
-certificate. *Check DNS* looks the records up in public DNS, to see whether
+certificate. *Check DNS*, on the gateway's detail page, looks the records up in public DNS, to see whether
 they have propagated; the certificate becomes *Active* some time after both
 resolve.
 

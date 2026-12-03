@@ -40,8 +40,7 @@ _BUSY = ("c", "u", "t")
 
 
 class IAPGatewayListView(SuperUserRequiredMixin, generic.ListView):
-    """Each project's gateway, the DNS records it needs and its routes.
-    ?check=<id> also looks the gateway's records up in public DNS."""
+    """Every gateway, one row each"""
 
     model = IAPGateway
     template_name = "iap_gateway/list.html"
@@ -51,24 +50,41 @@ class IAPGatewayListView(SuperUserRequiredMixin, generic.ListView):
 
     def get_context_data(self, *args, **kwargs):
         context = super().get_context_data(*args, **kwargs)
-        checked = self.request.GET.get("check")
-        gateways = []
-        for gateway in context["object_list"]:
-            info = IAPGatewayInfo(gateway)
-            deployed = gateway.status in ("r", "u")
-            dns_checked = deployed and checked == str(gateway.id)
-            gateways.append({
-                "gateway": gateway,
-                "routes": info.routes() if gateway.status != "d" else [],
-                "certificate": info.certificate_state() if deployed else None,
-                "records": info.dns_status() if dns_checked else gateway.dns_records(),
-                "dns_checked": dns_checked,
-            })
-        context["gateways"] = gateways
+        # Route counts come from the database; nothing here calls Google
+        # Cloud, so the list stays quick however many gateways there are.
+        context["gateways"] = [
+            (gateway, len(IAPGatewayInfo(gateway).routes())
+             if gateway.status != "d" else 0)
+            for gateway in context["object_list"]
+        ]
         context["loading"] = any(
             gateway.status in _BUSY for gateway in context["object_list"]
         )
         context["navtab"] = "iap-gateway"
+        return context
+
+
+class IAPGatewayDetailView(SuperUserRequiredMixin, generic.DetailView):
+    """One gateway: its DNS records, certificate, routes and log.
+    ?check=1 also looks the records up in public DNS."""
+
+    model = IAPGateway
+    template_name = "iap_gateway/detail.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        gateway = self.object
+        info = IAPGatewayInfo(gateway)
+        deployed = gateway.status in ("r", "u")
+        dns_checked = deployed and "check" in self.request.GET
+        context.update({
+            "routes": info.routes() if gateway.status != "d" else [],
+            "certificate": info.certificate_state() if deployed else None,
+            "records": info.dns_status() if dns_checked else gateway.dns_records(),
+            "dns_checked": dns_checked,
+            "loading": gateway.status in _BUSY,
+            "navtab": "iap-gateway",
+        })
         return context
 
 
@@ -161,7 +177,8 @@ class IAPGatewayDeleteView(SuperUserRequiredMixin, DeleteView):
                 self.request,
                 "Cannot delete - destroy the gateway first.",
             )
-            return HttpResponseRedirect(reverse("iap-gateways"))
+            return HttpResponseRedirect(
+                reverse("iap-gateway-detail", kwargs={"pk": self.object.pk}))
         messages.success(self.request, f"{self.object} deleted.")
         return super().form_valid(form)
 
@@ -217,7 +234,7 @@ class BackendDeployIAPGateway(BackendAsyncView):
         args = await self.get_orm(pk)
         if args:
             await self.create_task("Deploy IAP gateway", *args)
-        return HttpResponseRedirect(reverse("iap-gateways"))
+        return HttpResponseRedirect(reverse("iap-gateway-detail", kwargs={"pk": pk}))
 
 
 class BackendDestroyIAPGateway(BackendAsyncView):
@@ -258,4 +275,4 @@ class BackendDestroyIAPGateway(BackendAsyncView):
         args = await self.get_orm(pk)
         if args:
             await self.create_task("Destroy IAP gateway", *args)
-        return HttpResponseRedirect(reverse("iap-gateways"))
+        return HttpResponseRedirect(reverse("iap-gateway-detail", kwargs={"pk": pk}))

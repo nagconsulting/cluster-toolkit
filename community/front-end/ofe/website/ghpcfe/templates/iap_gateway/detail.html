@@ -1,0 +1,125 @@
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+{% extends "base_generic.html" %}
+
+{% block meta %}
+  {% if loading %}
+  <meta http-equiv="refresh" content="15" />
+  {% endif %}
+  {% if object.status != "n" %}
+  <script>
+window.onload = function (event) {
+  var xhr_ = new XMLHttpRequest();
+  xhr_.open("GET", "{% url 'iap-gateway-log' object.id %}", true);
+  // responseText is everything received so far, so replace, not append.
+  function showLog() {
+    if (xhr_.status === 200) {
+      $('#id_log_1').val(xhr_.responseText);
+      $('#id_log_1').scrollTop($('#id_log_1')[0].scrollHeight);
+    }
+  }
+  xhr_.onprogress = showLog;
+  xhr_.onload = showLog;
+  xhr_.send()
+}
+  </script>
+  <style>
+.log-file {
+  white-space: pre;
+  font-family: monospace;
+}
+  </style>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+  <h2>IAP Gateway Detail</h2>
+  {% if object.status == "d" %}
+  <div class="alert alert-info">This gateway is destroyed. Delete it, or add a new one for the project.</div>
+  {% endif %}
+  <p><b>Domain:</b> {{ object.domain }}</p>
+  <p><b>Project:</b> {{ object.project_id }}</p>
+  <p><b>Address:</b> {{ object.address }}</p>
+  <p><b>Status:</b>
+    {% if loading %}<img src="/static/img/loading.gif" style="width:32px;height:32px;" alt="">{% endif %}
+    {{ object.get_status_display }}</p>
+  {% if certificate %}
+  <p><b>Certificate:</b> {{ certificate|title }}{% if certificate == "PROVISIONING" %}
+    <small class="text-muted">&mdash; issued once both DNS records resolve, which can take a while.</small>{% endif %}</p>
+  {% endif %}
+
+  {% if object.status != "d" %}
+  <hr>
+  <h5>DNS records</h5>
+  <p>Create these in the domain's DNS zone.
+    {% if object.status in "ru" %}
+    <a href="?check=1" class="btn btn-sm btn-outline-secondary ml-2">{% if dns_checked %}Check again{% else %}Check DNS{% endif %}</a>
+    {% endif %}</p>
+  <table class="table table-sm">
+    <thead><tr><th>Name</th><th>Type</th><th>Data</th>{% if dns_checked %}<th>Public DNS</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for record in records %}
+      <tr><td><code>{{ record.name }}</code></td><td>{{ record.type }}</td><td><code>{{ record.data }}</code></td>
+      {% if dns_checked %}<td>
+        {% if record.state == "ok" %}<span class="badge badge-success">Resolves</span>
+        {% elif record.state == "outdated" %}<span class="badge badge-danger">Outdated</span>
+          <small>currently <code>{{ record.found|join:", " }}</code></small>
+        {% elif record.state == "missing" %}<span class="badge badge-warning">Not found yet</span>
+        {% else %}<span class="badge badge-secondary">Could not check</span>{% endif %}
+      </td>{% endif %}</tr>
+    {% endfor %}
+    {% if not object.certificate_dns_record %}
+      <tr><td colspan="3" class="text-muted">The certificate's record appears here once the gateway is deployed.</td></tr>
+    {% endif %}
+    </tbody>
+  </table>
+
+  <h5>Routes</h5>
+  {% if routes %}
+  <table class="table table-sm">
+    <thead><tr><th>App</th><th>Address</th></tr></thead>
+    <tbody>
+    {% for route in routes %}
+      <tr><td><a href="{{ route.link }}">{{ route.title }}</a></td>
+        <td><a href="{{ route.url }}" target="_blank" rel="noopener">{{ route.host }}</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>None yet. For a desktop, turn on <i>Remote Desktops</i> in a cluster's settings.</p>
+  {% endif %}
+  {% endif %}
+
+  <hr>
+  {% if object.status in "ne" %}
+  <a href="{% url 'backend-iap-gateway-deploy' object.id %}" class="btn btn-primary">Deploy</a>
+  {% endif %}
+  {% if object.status in "re" %}
+  <a href="{% url 'iap-gateway-destroy' object.id %}" class="btn btn-outline-danger">Destroy</a>
+  {% endif %}
+  {% if object.status in "nd" %}
+  <a href="{% url 'iap-gateway-delete' object.id %}" class="btn btn-outline-danger">Delete</a>
+  {% endif %}
+  <a href="{% url 'iap-gateways' %}" class="btn btn-outline-secondary">Back to IAP gateways</a>
+
+  {% if object.status != "n" %}
+  <hr>
+  <div><h5>gcluster log...</h5>
+    <textarea class="log-file form-control" id="id_log_1" rows=10 disabled readonly></textarea>
+  </div>
+  {% endif %}
+{% endblock %}

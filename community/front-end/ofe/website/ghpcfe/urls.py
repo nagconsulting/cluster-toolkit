@@ -54,6 +54,11 @@ urlpatterns = [
         name="iap-gateways",
     ),
     path(
+        "iap-gateways/<int:pk>/",
+        IAPGatewayDetailView.as_view(),
+        name="iap-gateway-detail",
+    ),
+    path(
         "iap-gateways/create/",
         IAPGatewayCreateView1.as_view(),
         name="iap-gateway-create",

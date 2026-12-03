@@ -50,6 +50,9 @@ limitations under the License.
     source: modules/scripts/startup-script
     settings:
       runners: $(login_desktop.startup_runners)
+      # Login nodes download these runners from this module's staging bucket.
+      bucket_viewers:
+      - serviceAccount:$(lgn_profile.service_account_email)
 {% endif %}
 {% if viz_desktop %}
 {{ viz_filesystems_yaml | safe }}

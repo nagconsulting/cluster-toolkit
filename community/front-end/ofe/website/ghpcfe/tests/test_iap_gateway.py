@@ -228,19 +228,19 @@ class RoutesAndDnsTests(unittest.TestCase):
                                  resource=resource, link=f"/{name}", path="/app")
 
     def test_routes_from_every_source_except_the_excluded_record(self):
-        cluster, grafana = object(), object()
+        cluster, other = object(), object()
         sources = (lambda project: [self._route("c1-login", cluster)],
-                   lambda project: [self._route("grafana", grafana)])
+                   lambda project: [self._route("metrics", other)])
         with mock.patch.object(self.module, "ROUTE_SOURCES", sources):
             info = self.module.IAPGatewayInfo(self.gateway)
             routes = info.routes()
             self.assertEqual([r["host"] for r in routes],
-                             ["c1-login.d.example.com", "grafana.d.example.com"])
-            self.assertEqual(routes[1]["url"], "https://grafana.d.example.com/app")
+                             ["c1-login.d.example.com", "metrics.d.example.com"])
+            self.assertEqual(routes[1]["url"], "https://metrics.d.example.com/app")
             self.assertEqual(routes[1]["backend_service"],
-                             "projects/proj/global/backendServices/grafana-be")
+                             "projects/proj/global/backendServices/metrics-be")
             self.assertEqual([r["host"] for r in info.routes(exclude=cluster)],
-                             ["grafana.d.example.com"])
+                             ["metrics.d.example.com"])
 
     def test_dns_status_compares_public_answers(self):
         answers = {("ofe-check.d.example.com", "A"): ["198.51.100.9"],

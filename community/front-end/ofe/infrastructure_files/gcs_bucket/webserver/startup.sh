@@ -61,25 +61,6 @@ chmod +x /usr/local/bin/yq
 curl --silent --show-error --location https://github.com/koalaman/shellcheck/releases/download/stable/shellcheck-stable.linux.x86_64.tar.xz --output /tmp/shellcheck.tar.xz
 tar xfa /tmp/shellcheck.tar.xz --strip=1 --directory /usr/local/bin
 
-# Install Grafana
-curl -sSL -o gpg.key https://rpm.grafana.com/gpg.key
-rpm --import gpg.key
-
-tee /etc/yum.repos.d/grafana.repo <<EOL
-[grafana]
-name=grafana
-baseurl=https://rpm.grafana.com
-repo_gpgcheck=1
-enabled=1
-gpgcheck=1
-gpgkey=https://rpm.grafana.com/gpg.key
-sslverify=1
-sslcacert=/etc/pki/tls/certs/ca-bundle.crt
-exclude=*beta*
-EOL
-
-dnf install -y grafana
-
 # Build and install a newer SQLite for Django. Django 6.1 needs SQLite 3.37 or
 # later; the OS packages are older (3.34.1 on Rocky Linux 9) and fail with:
 # "django.db.utils.NotSupportedError: SQLite 3.37 or later is required".
@@ -294,18 +275,6 @@ sudo su - gcluster -c /bin/bash <<EOF
 
 EOF
 
-# Tweak Grafana settings
-#
-cat <<EOL >/etc/grafana/grafana.ini
-[server]
-serve_from_sub_path = true
-root_url = %(protocol)s://%(domain)s:%(http_port)s/grafana/
-[auth.proxy]
-enabled = true
-whitelist = 127.0.0.1
-header_property = email
-EOL
-
 printf "Creating supervisord service..."
 echo "[program:gcluster-uvicorn-background]
 process_name=%(program_name)s_%(process_num)02d
@@ -321,8 +290,8 @@ stdout_logfile=/opt/gcluster/run/supvisor.log" >/etc/supervisord.d/gcluster.ini
 printf "Creating systemd service..."
 echo "[Unit]
 Description=GCluster: The GCP HPC Cluster deployment tool
-Requires=supervisord.service grafana-server.service
-After=supervisord.service grafana-server.service
+Requires=supervisord.service
+After=supervisord.service
 
 
 [Service]
@@ -341,14 +310,6 @@ systemctl daemon-reload
 systemctl enable gcluster.service
 systemctl start gcluster.service
 systemctl status gcluster.service
-
-# Now that Grafana and Django are running, initialize integration
-#
-sudo su - gcluster -c /bin/bash <<EOF
-  source /opt/gcluster/django-env/bin/activate
-  cd /opt/gcluster/cluster-toolkit/community/front-end/ofe/website
-  python manage.py setup_grafana "${DJANGO_EMAIL}"
-EOF
 
 # If we have a hostname, configure for TLS
 #

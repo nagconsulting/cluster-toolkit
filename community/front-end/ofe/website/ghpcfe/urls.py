@@ -33,7 +33,6 @@ from .views.vpc import *
 from .views.iap_gateways import *
 from .views.filesystems import *
 from .views.gcpfilestore import *
-from .views.grafana import GrafanaProxyView, GrafanaView
 from .views.asyncview import RunningTasksViewSet
 
 handler403 = "ghpcfe.views.error_pages.custom_error_403"
@@ -113,12 +112,6 @@ urlpatterns = [
         name="benchmark-detail",
     ),
     path("account/", AccountUpdateView.as_view(), name="account"),
-    re_path(
-        "^grafana/(?P<path>.*)$",
-        GrafanaProxyView.as_view(),
-        name="grafana-proxy"
-    ),
-    path("graphs", GrafanaView.as_view(), name="grafana"),
 ]
 
 urlpatterns += [

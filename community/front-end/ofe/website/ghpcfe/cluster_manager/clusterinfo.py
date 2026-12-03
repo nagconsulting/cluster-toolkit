@@ -37,7 +37,6 @@ from . import cloud_info
 from . import utils
 from . import iap_gateway
 
-from .. import grafana
 from ..models import Cluster, ApplicationInstallationLocation, ComputeInstance, ContainerRegistry
 
 logger = logging.getLogger(__name__)
@@ -109,10 +108,6 @@ class ClusterInfo:
             self._run_ghpc()
             self._deploy_cluster()
             self._sync_iap_gateway()
-
-            dash = grafana.create_cluster_dashboard(self.cluster)
-            self.cluster.grafana_dashboard_url = dash.get("url", "")
-            self.cluster.save()
 
             # The cluster is now "initialising" until its controller reports
             # ready, which it does once, when its C2 daemon starts. If the

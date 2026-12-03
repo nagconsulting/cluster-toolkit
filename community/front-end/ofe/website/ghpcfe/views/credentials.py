@@ -31,8 +31,6 @@ from ..forms import CredentialForm
 from ..serializers import CredentialSerializer
 from ..permissions import CredentialPermission, SuperUserRequiredMixin
 from ..cluster_manager import validate_credential
-from .. import grafana
-from grafana_api.grafana_api import GrafanaClientError
 
 logger = logging.getLogger(__name__)
 
@@ -101,19 +99,6 @@ class CredentialCreateView(SuperUserRequiredMixin, CreateView):
     def form_valid(self, form):
         self.object = form.save(commit=False)
         self.object.owner = self.request.user
-
-        try:
-            grafana.add_gcp_datasource(self.object.name, self.object.detail)
-        except GrafanaClientError as e:
-            if "Client Error 409: data source with the same name already exists" in str(e):
-                # Add an error message to the form
-                form.add_error(None, "Credential with the same name already exists or this name can't be used. Please change the name.")
-                return self.form_invalid(form)
-            else:
-                # Handle other GrafanaClientError cases
-                messages.error(self.request, f"Grafana Error: {e}")
-                raise e  # Raise the error to handle it at a higher level
-            
         self.object.save()
         messages.success(self.request, f"Credential {self.object.name} validated and saved.")
         _warn_on_state_bucket_access(self.request, self.object.detail)

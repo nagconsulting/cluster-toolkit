@@ -127,7 +127,6 @@ def _load_clusterinfo():
     )
     for name in ("c2", "cloud_info", "iap_gateway"):
         stubs[f"ofe_stub.cluster_manager.{name}"] = mock.MagicMock()
-    stubs["ofe_stub.grafana"] = mock.MagicMock()
     stubs.update(
         {
             "allauth": _package("allauth"),

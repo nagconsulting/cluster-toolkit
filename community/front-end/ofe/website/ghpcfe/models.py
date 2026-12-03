@@ -782,11 +782,6 @@ class Cluster(CloudResource):
         default=120,
         blank=True,
     )
-    grafana_dashboard_url = models.CharField(
-        max_length=512,
-        null=True,
-        blank=True,
-    )
     login_node_image = models.ForeignKey(
         Image,
         related_name="login_node_image",

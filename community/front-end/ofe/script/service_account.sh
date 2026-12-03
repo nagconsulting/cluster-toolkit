@@ -54,6 +54,7 @@ declare -a SA_ROLES
 SA_ROLES=('compute.admin'
 	'storage.admin'
 	'file.editor'
+	'iam.roleAdmin'
 	'iam.serviceAccountAdmin'
 	'iam.serviceAccountUser'
 	'resourcemanager.projectIamAdmin'

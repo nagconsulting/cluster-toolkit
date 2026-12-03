@@ -57,26 +57,66 @@ deployment_groups:
 
 {{ filesystems_yaml | safe }}
 
-  - source: modules/project/service-account
-    kind: terraform
-    id: hpc_service_account
+  # One least-privilege identity per node role
+  # (community/modules/iam/service-account-profiles). Account ids are
+  # <deployment_name>-<name>, at most 30 characters, so names stay at 3.
+  # Access to the OFE bucket and the command-and-control topic is granted by
+  # OFE after deploy (ClusterInfo._apply_service_account_permissions).
+  - id: cmp_sa
+    source: modules/project/service-account
     settings:
-      project_id: {{ project_id }}
-      name: {{ controller_sa }}
-      project_roles:
-      - compute.instanceAdmin.v1
-      - iam.serviceAccountUser
-      - monitoring.metricWriter
-      - logging.logWriter
-      - storage.objectAdmin
-      - pubsub.admin
-      - compute.securityAdmin
-      - iam.serviceAccountAdmin
-      - resourcemanager.projectIamAdmin
-      - compute.networkAdmin
-      - artifactregistry.admin
-      - secretmanager.secretAccessor
+      name: cmp
+      project_roles: []
 
+  - id: cmp_profile
+    source: community/modules/iam/service-account-profiles
+    use: [cmp_sa]
+    settings:
+      name: cmp
+      profile: slurm-compute
+{{ registry_bindings_yaml | safe }}
+  - id: lgn_sa
+    source: modules/project/service-account
+    settings:
+      name: lgn
+      project_roles: []
+
+  - id: lgn_profile
+    source: community/modules/iam/service-account-profiles
+    use: [lgn_sa]
+    settings:
+      name: lgn
+{% if desktop_tag %}
+      # slurm-login's roles, plus reading the IAP backend service the desktop
+      # broker verifies IAP's signed headers against. The visualization
+      # desktop, if any, runs as this account too.
+      profile: custom
+      custom_profile_name: Slurm login with remote desktop
+      custom_permissions:
+      - compute.backendServices.get
+      enable_bigquery_load: false
+{% else %}
+      profile: slurm-login
+{% endif %}
+
+  - id: ctl_sa
+    source: modules/project/service-account
+    settings:
+      name: ctl
+      project_roles: []
+
+  - id: ctl_profile
+    source: community/modules/iam/service-account-profiles
+    use: [ctl_sa]
+    settings:
+      name: ctl
+      profile: slurm-controller
+      enable_placement_policies: {{ uses_placement }}
+      # Only the compute identity: the controller attaches it to the nodes
+      # it creates. Login VMs are created by Terraform, not the controller.
+      act_as_service_accounts:
+      - $(cmp_profile.service_account_email)
+{{ registry_bindings_yaml | safe }}
 {{ partitions_yaml | safe }}
 
 {{ cloudsql_yaml | safe }}
@@ -101,7 +141,7 @@ deployment_groups:
       disk_type: {{ cluster.controller_disk_type }}
       disk_size_gb: {{ cluster.controller_disk_size }}
       {{ controller_image_yaml | safe }}
-      service_account_email: $(hpc_service_account.service_account_email)
+      service_account_email: $(ctl_profile.service_account_email)
       service_account_scopes:
         - https://www.googleapis.com/auth/cloud-platform
         - https://www.googleapis.com/auth/monitoring.write
@@ -142,7 +182,7 @@ deployment_groups:
       disk_type: {{ cluster.login_node_disk_type }}
       disk_size_gb: {{ cluster.login_node_disk_size }}
       {{ login_image_yaml | safe }}
-      service_account_email: $(hpc_service_account.service_account_email)
+      service_account_email: $(lgn_profile.service_account_email)
       service_account_scopes:
         - https://www.googleapis.com/auth/cloud-platform
         - https://www.googleapis.com/auth/monitoring.write

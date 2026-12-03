@@ -456,7 +456,8 @@ class ClusterInfo:
                 "cluster": self.cluster,
                 "controller_uses": self._yaml_refs_to_uses(controller_uses_refs, indent_level=2),
                 "login_uses": self._yaml_refs_to_uses(filesystems_refs, indent_level=2),
-                "controller_sa": "sa",
+                "uses_placement": self._uses_placement(),
+                "registry_bindings_yaml": self._registry_bindings_yaml(),
                 "desktops_yaml": desktops_yaml,
                 "desktop_backends_yaml": desktop_backends_yaml,
                 "login_desktop": desktop_context["login_desktop"],
@@ -617,42 +618,44 @@ class ClusterInfo:
 
         return [model_from_tf(instance) for instance in tf_nodes]
 
-    def _get_service_accounts(self, tf_state):
-        # TODO:  Once we're creating service accounts, can pull them from those
-        # resources At the moment, pull from controller & login instances. This
-        # misses "compute" nodes, but they're going to just be the same as
-        # controller & login until we start setting them.
-        service_accounts = {}
+    # Per-role service accounts (cluster_config.yaml.j2). Names stay at 3
+    # characters: the account id <cloud_id>-<name> is limited to 30 and
+    # cloud_id to 26 (17-character cluster name + "-" + 8 hex).
+    _SA_NAMES = {"controller": "ctl", "login": "lgn", "compute": "cmp"}
 
-        controller_filters = {
-            "module": "module.slurm_controller",
-            "type": "google_compute_instance_from_template",
-            "name": "controller",
+    def _get_service_accounts(self):
+        """Each node role's service account, by the address the blueprint
+        gives it."""
+        project = json.loads(self.cluster.cloud_credential.detail)["project_id"]
+        return {
+            role: f"{self.cluster.cloud_id}-{name}@{project}.iam.gserviceaccount.com"
+            for role, name in self._SA_NAMES.items()
         }
 
-        controller_resources = self._get_tf_state_resource(tf_state, controller_filters)
-        if controller_resources:
-            controller_instance = controller_resources[0]["instances"][0]
-            service_accounts["controller"] = controller_instance["attributes"]["service_account"][0]["email"]
-        else:
-            logger.error(f"No resources found for controller filters: {controller_filters}")
+    def _uses_placement(self):
+        """Whether the controller needs placement-policy permissions: any
+        partition with placement, or on a reservation (which can carry its
+        own resource policies)."""
+        return any(p.enable_placement or p.reservation_name
+                   for p in self.cluster.partitions.all())
 
-
-        login_filters = {
-            "module": 'module.slurm_controller.module.login["slurm-login"].module.instance',
-            "type": "google_compute_instance_from_template",
-            "name": "slurm_instance",
-        }
-
-        login_resources = self._get_tf_state_resource(tf_state, login_filters)
-        if login_resources:
-            login_instance = login_resources[0]["instances"][0]
-            service_accounts["login"] = login_instance["attributes"]["service_account"][0]["email"]
-            service_accounts["compute"] = login_instance["attributes"]["service_account"][0]["email"]
-        else:
-            logger.error(f"No resources found for login filters: {login_filters}")
-
-        return service_accounts
+    def _registry_bindings_yaml(self):
+        """artifact_registry_bindings for the controller and compute
+        profiles: read access to each repository the cluster creates, which
+        both pull containers from (ansible role "containers")."""
+        if not getattr(self.cluster, "use_containers", False):
+            return ""
+        ids = [f"registry_{r.id}" for r in
+               self.cluster.container_registry_relations.exclude(status="d")]
+        if not ids:
+            return ""
+        lines = ["      artifact_registry_bindings:"]
+        for rid in ids:
+            lines += [f"        {rid}:",
+                      "          location: $(vars.region)",
+                      f"          repository_id: $({rid}.repository_id)",
+                      "          role: roles/artifactregistry.reader"]
+        return "\n".join(lines) + "\n"
 
     def _apply_service_account_permissions(self, service_accounts):
         # Need to give permission for all instances to download startup scripts
@@ -784,7 +787,7 @@ class ClusterInfo:
 
             # Apply Perms to the service accounts
             try:
-                service_accounts = self._get_service_accounts(state)
+                service_accounts = self._get_service_accounts()
                 self._apply_service_account_permissions(service_accounts)
             except Exception as e:
                 # Be nicer to the user and continue creating cluster

@@ -201,3 +201,53 @@ class CheckStateBucketAccessTests(unittest.TestCase):
         warning, *_ = self._check(granted=[], server={"terraform_state_bucket": self.BUCKET})
         self.assertIn("tf/state_bucket/deployments/<deployment_name>/admin.auto.tfvars", warning)
         self.assertNotIn("None", warning)
+
+
+class HttpError(Exception):
+    pass
+
+
+class CheckCustomRoleAccessTests(unittest.TestCase):
+    """Cluster deploys create custom IAM roles (service-account-profiles), so
+    a credential without roles/iam.roleAdmin gets a warning at registration."""
+
+    def _check(self, granted=None, error=None):
+        projects = mock.MagicMock()
+        request = projects.testIamPermissions.return_value
+        if error is not None:
+            request.execute.side_effect = error
+        else:
+            request.execute.return_value = {"permissions": granted} if granted else {}
+        client = mock.MagicMock()
+        client.projects.return_value = projects
+        discovery = types.ModuleType("googleapiclient.discovery")
+        discovery.build = mock.MagicMock(return_value=client)
+        errors = types.ModuleType("googleapiclient.errors")
+        errors.Error = HttpError
+        api = types.ModuleType("googleapiclient")
+        api.__path__ = []
+        api.discovery, api.errors = discovery, errors
+        with mock.patch.dict(sys.modules, {"googleapiclient": api,
+                                           "googleapiclient.discovery": discovery,
+                                           "googleapiclient.errors": errors}):
+            warning = validate_credential.check_custom_role_access(DETAIL)
+        return warning, projects
+
+    def test_full_access_gives_no_warning(self):
+        warning, projects = self._check(granted=list(validate_credential.CUSTOM_ROLE_PERMISSIONS))
+        self.assertIsNone(warning)
+        kwargs = projects.testIamPermissions.call_args.kwargs
+        self.assertEqual(kwargs["resource"], "other-project")
+        self.assertEqual(sorted(kwargs["body"]["permissions"]),
+                         sorted(validate_credential.CUSTOM_ROLE_PERMISSIONS))
+
+    def test_missing_permissions_name_the_role_and_command(self):
+        warning, _ = self._check(granted=["iam.roles.get"])
+        self.assertIn("iam.roles.create", warning)
+        self.assertNotIn("missing iam.roles.get", warning)
+        self.assertIn(f'--member="serviceAccount:{EMAIL}" --role="roles/iam.roleAdmin"', warning)
+
+    def test_api_failure_is_reported_not_raised(self):
+        warning, _ = self._check(error=HttpError("403 API not enabled"))
+        self.assertIn("Could not check", warning)
+        self.assertIn("403 API not enabled", warning)

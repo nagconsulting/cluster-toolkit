@@ -398,6 +398,19 @@ To destroy a cluster, first find the list of clusters in the *Clusters* menu,
 then simply select *Destroy* pop-down *Actions* menu and confirm.
 Any jobs still running on the Cluster will be automatically killed.
 
+The controller, login and compute nodes of a cluster each run as their own
+service account, `<cloud id>-ctl`, `-lgn` and `-cmp`, with a least-privilege
+permission profile from `community/modules/iam/service-account-profiles`
+instead of broad project roles: the controller gets only the Compute Engine
+permissions Slurm needs to manage nodes and can attach only the compute
+account to them; every account gets logging and monitoring, and the
+controller and compute accounts read access to the cluster's Artifact
+Registry repositories. TKFE grants them access to its own bucket and the
+controller access to the command-and-control topic after deploy. Each profile
+creates a custom IAM role, so the cluster's credential needs *Role
+Administrator* (`roles/iam.roleAdmin`); registering a credential without it
+shows a warning.
+
 ### Remote desktops
 
 A cluster can serve browser desktops: on its login node (*Remote Desktops* on
@@ -430,6 +443,11 @@ OS Login role (`roles/compute.osLogin`) in the project. The credential's
 service account needs `roles/certificatemanager.editor` and `roles/iap.admin`,
 which `script/service_account.sh` grants. A gateway can only be destroyed once
 no cluster in its project serves desktops through it.
+
+Desktop hosts run as the cluster's login account. When a cluster has
+desktops, that account's profile is a `custom` one: the login profile's roles
+plus `compute.backendServices.get`, which the desktop broker uses to verify
+the headers Identity-Aware Proxy signs.
 
 ## User Management
 

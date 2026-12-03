@@ -38,6 +38,18 @@ STATE_BUCKET_PERMISSIONS = (
 )
 
 
+# What deploying a cluster's per-role service accounts needs beyond the other
+# roles a credential holds: each account's least-privilege custom role
+# (community/modules/iam/service-account-profiles), from roles/iam.roleAdmin.
+CUSTOM_ROLE_PERMISSIONS = (
+    "iam.roles.create",
+    "iam.roles.delete",
+    "iam.roles.get",
+    "iam.roles.undelete",
+    "iam.roles.update",
+)
+
+
 def validate_credential(cloud_provider, credential_detail):
     """communicate with a cloud provider to validate a credential"""
 
@@ -126,4 +138,41 @@ def check_state_bucket_access(credential_detail):
         f"{sb_dir}/admin.auto.tfvars: "
         f'"serviceAccount:{email}", '
         f"then run: terraform -chdir={sb_dir} apply"
+    )
+
+
+def check_custom_role_access(credential_detail):
+    """Return a warning if a GCP credential cannot manage custom IAM roles in
+    its project, which deploying a cluster needs (CUSTOM_ROLE_PERMISSIONS).
+    Asks the project (testIamPermissions), which writes nothing. Returns None
+    if every permission is held."""
+    import googleapiclient.discovery  # pylint: disable=import-outside-toplevel
+    import googleapiclient.errors  # pylint: disable=import-outside-toplevel
+
+    info = json.loads(credential_detail)
+    email, project = info.get("client_email"), info.get("project_id")
+    creds = service_account.Credentials.from_service_account_info(info)
+    client = googleapiclient.discovery.build(
+        "cloudresourcemanager", "v1", credentials=creds, cache_discovery=False
+    )
+    try:
+        granted = client.projects().testIamPermissions(
+            resource=project,
+            body={"permissions": list(CUSTOM_ROLE_PERMISSIONS)},
+        ).execute(num_retries=0).get("permissions", [])
+    except (googleapiclient.errors.Error, auth_exceptions.GoogleAuthError) as err:
+        logger.warning("Custom role access check for %s failed: %s", email, err)
+        return (
+            f"Could not check whether service account {email} can manage "
+            f"custom IAM roles in project {project}: {err}"
+        )
+    missing = sorted(set(CUSTOM_ROLE_PERMISSIONS) - set(granted))
+    if not missing:
+        return None
+    return (
+        f"Service account {email} cannot manage custom IAM roles in project "
+        f"{project} (missing {', '.join(missing)}), so creating a cluster with "
+        "this credential will fail. Grant it roles/iam.roleAdmin: "
+        f"gcloud projects add-iam-policy-binding {project} "
+        f'--member="serviceAccount:{email}" --role="roles/iam.roleAdmin"'
     )

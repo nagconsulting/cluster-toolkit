@@ -133,6 +133,7 @@ gcloud iam service-accounts create <SERVICE_ACCOUNT_NAME>
 for roleid in compute.admin \
               storage.admin \
               file.editor \
+              iam.roleAdmin \
               iam.serviceAccountAdmin \
               iam.serviceAccountUser \
               resourcemanager.projectIamAdmin \

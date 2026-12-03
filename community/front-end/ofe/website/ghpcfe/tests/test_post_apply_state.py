@@ -691,5 +691,47 @@ class ImageBuilderCleanupTests(unittest.TestCase):
         self.assertEqual(image.status, "r")
 
 
+class ServiceAccountProfileTests(unittest.TestCase):
+    """Each node role has its own account, at the address the blueprint's
+    service-account-profiles modules give it."""
+
+    def _info(self, partitions=(), registries=(), use_containers=True):
+        info = object.__new__(clusterinfo.ClusterInfo)
+        info.cluster = types.SimpleNamespace(
+            cloud_id="ofe-c1-ab12cd",
+            cloud_credential=types.SimpleNamespace(detail='{"project_id": "proj"}'),
+            partitions=mock.MagicMock(all=lambda: list(partitions)),
+            container_registry_relations=mock.MagicMock(
+                exclude=lambda **_: list(registries)),
+            use_containers=use_containers,
+        )
+        return info
+
+    def test_accounts_by_known_address(self):
+        self.assertEqual(self._info()._get_service_accounts(), {
+            "controller": "ofe-c1-ab12cd-ctl@proj.iam.gserviceaccount.com",
+            "login": "ofe-c1-ab12cd-lgn@proj.iam.gserviceaccount.com",
+            "compute": "ofe-c1-ab12cd-cmp@proj.iam.gserviceaccount.com",
+        })
+
+    def test_placement_permissions_only_when_used(self):
+        part = lambda placement, reservation="": types.SimpleNamespace(  # noqa: E731
+            enable_placement=placement, reservation_name=reservation)
+        self.assertFalse(self._info([part(False)])._uses_placement())
+        self.assertTrue(self._info([part(False), part(True)])._uses_placement())
+        self.assertTrue(self._info([part(False, "res-1")])._uses_placement())
+
+    def test_registry_read_access_for_each_repository(self):
+        info = self._info(registries=[types.SimpleNamespace(id=4)])
+        self.assertEqual(info._registry_bindings_yaml(), (
+            "      artifact_registry_bindings:\n"
+            "        registry_4:\n"
+            "          location: $(vars.region)\n"
+            "          repository_id: $(registry_4.repository_id)\n"
+            "          role: roles/artifactregistry.reader\n"))
+        self.assertEqual(self._info(use_containers=False)._registry_bindings_yaml(), "")
+        self.assertEqual(self._info()._registry_bindings_yaml(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

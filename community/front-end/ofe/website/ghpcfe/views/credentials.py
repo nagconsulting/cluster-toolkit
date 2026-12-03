@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 
 
 def _warn_on_state_bucket_access(request, detail):
-    """Warn, without blocking, if a credential cannot use the state bucket."""
+    """Warn, without blocking, if a credential cannot use the state bucket
+    or cannot manage the custom IAM roles a cluster deploy creates."""
     try:
         warning = validate_credential.check_state_bucket_access(detail)
     except Exception:  # pylint: disable=broad-except
@@ -46,6 +47,16 @@ def _warn_on_state_bucket_access(request, detail):
         warning = (
             "Could not check whether this credential can use the Terraform "
             "state bucket; see the server log."
+        )
+    if warning:
+        messages.warning(request, warning)
+    try:
+        warning = validate_credential.check_custom_role_access(detail)
+    except Exception:  # pylint: disable=broad-except
+        logger.exception("Could not check the credential's custom role access")
+        warning = (
+            "Could not check whether this credential can manage custom IAM "
+            "roles; see the server log."
         )
     if warning:
         messages.warning(request, warning)

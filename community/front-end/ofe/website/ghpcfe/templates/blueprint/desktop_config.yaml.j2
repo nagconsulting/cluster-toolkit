@@ -69,7 +69,7 @@ limitations under the License.
       iap_backend_service: {{ viz_backend }}
       tags:
       - {{ desktop_tag }}
-      service_account_email: $(hpc_service_account.service_account_email)
+      service_account_email: $(lgn_profile.service_account_email)
       service_account_scopes:
       - https://www.googleapis.com/auth/cloud-platform
 {% endif %}

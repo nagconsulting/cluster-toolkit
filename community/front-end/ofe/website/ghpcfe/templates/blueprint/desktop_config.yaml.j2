@@ -71,8 +71,11 @@ limitations under the License.
       enable_public_ips: false
       vnc_backend: turbovnc
       iap_backend_service: {{ viz_backend }}
+      # The cluster tag admits it through the controller's NFS firewall rule
+      # (source tag = Slurm cluster name), so it can mount /home and /opt/apps.
       tags:
       - {{ desktop_tag }}
+      - $(slurm_controller.slurm_cluster_name)
       service_account_email: $(lgn_profile.service_account_email)
       service_account_scopes:
       - https://www.googleapis.com/auth/cloud-platform

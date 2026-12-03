@@ -307,5 +307,60 @@ class ViewConventionTests(unittest.TestCase):
         self.assertNotIn("get", methods)
 
 
+class DesktopStateTests(unittest.TestCase):
+    """desktop_states: a desktop is ready only once its backend service's
+    health check passes, and "starting" rather than "unhealthy" while its
+    host may still be installing it."""
+
+    VM = "https://www.googleapis.com/compute/v1/projects/proj/zones/z/instances/vm"
+
+    def setUp(self):
+        self.module = _load_iap_gateway(mock.MagicMock(), mock.MagicMock())
+        self.cloud = self.module.cloud_info
+        self.cloud.get_instance_last_start.return_value = None
+
+    def _states(self, health, status="r", started_seconds_ago=None):
+        if isinstance(health, Exception):
+            self.cloud.get_backend_health.side_effect = health
+        else:
+            self.cloud.get_backend_health.return_value = health
+        if started_seconds_ago is not None:
+            started = (self.module.datetime.now(self.module.timezone.utc)
+                       - self.module.timedelta(seconds=started_seconds_ago))
+            self.cloud.get_instance_last_start.return_value = started.isoformat()
+        cluster = types.SimpleNamespace(
+            status=status, cloud_id="c-1",
+            cloud_credential=types.SimpleNamespace(detail="{}"),
+            desktop_targets=lambda: ["viz"],
+            desktop_backend_name=lambda target: f"c-1-{target}-desktop",
+        )
+        return self.module.desktop_states(cluster)["viz"]
+
+    def test_healthy_endpoint_is_ready(self):
+        self.assertEqual(
+            self._states([(self.VM, "UNHEALTHY"), (self.VM, "HEALTHY")]), "ready")
+
+    def test_unchecked_endpoints_are_starting(self):
+        self.assertEqual(self._states([]), "starting")
+
+    def test_unhealthy_soon_after_boot_is_starting(self):
+        self.assertEqual(
+            self._states([(self.VM, "UNHEALTHY")], started_seconds_ago=60),
+            "starting")
+
+    def test_unhealthy_long_after_boot_is_unhealthy(self):
+        self.assertEqual(
+            self._states([(self.VM, "UNHEALTHY")],
+                         started_seconds_ago=self.module.DESKTOP_INSTALL_SECONDS + 60),
+            "unhealthy")
+
+    def test_missing_backend_is_starting_only_while_deploying(self):
+        self.assertEqual(self._states(None, status="i"), "starting")
+        self.assertEqual(self._states(None, status="r"), "unhealthy")
+
+    def test_unreadable_health_is_unknown(self):
+        self.assertEqual(self._states(RuntimeError("403")), "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

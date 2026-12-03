@@ -438,6 +438,56 @@ def get_managed_certificate_state(credentials, name):
     return certificate.get("managed", {}).get("state")
 
 
+def get_backend_health(credentials, backend_service):
+    """[(instance self link, health state)] for each endpoint of a global
+    backend service, as its load balancer's health check last saw them
+    (HEALTHY, UNHEALTHY, ...). Empty until the check has run; None if the
+    backend service does not exist."""
+    (project, client) = _get_gcp_client(credentials)
+    try:
+        service = client.backendServices().get(
+            project=project, backendService=backend_service
+        ).execute()
+    except googleapiclient.errors.HttpError as err:
+        if err.resp.status == 404:
+            return None
+        raise
+    endpoints = []
+    for backend in service.get("backends", []):
+        response = client.backendServices().getHealth(
+            project=project,
+            backendService=backend_service,
+            body={"group": backend["group"]},
+        ).execute()
+        endpoints.extend(
+            (status.get("instance", ""), status.get("healthState", "UNKNOWN"))
+            for status in response.get("healthStatus", [])
+        )
+    return endpoints
+
+
+def get_instance_last_start(credentials, instance_link):
+    """When an instance, by self link, last started (an RFC 3339 string), or
+    None if it does not exist or has not started."""
+    parts = instance_link.split("/")
+    try:
+        project = parts[parts.index("projects") + 1]
+        zone = parts[parts.index("zones") + 1]
+        name = parts[parts.index("instances") + 1]
+    except (ValueError, IndexError):
+        return None
+    (_, client) = _get_gcp_client(credentials)
+    try:
+        instance = client.instances().get(
+            project=project, zone=zone, instance=name
+        ).execute()
+    except googleapiclient.errors.HttpError as err:
+        if err.resp.status == 404:
+            return None
+        raise
+    return instance.get("lastStartTimestamp")
+
+
 # DNS-over-HTTPS: answers as the internet sees them, not as this host's
 # resolver has cached them, and for record types the socket module cannot ask.
 PUBLIC_DNS_URL = "https://dns.google/resolve"

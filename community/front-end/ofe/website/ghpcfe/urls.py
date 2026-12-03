@@ -478,6 +478,11 @@ urlpatterns += [
         name="backend-cluster-status",
     ),
     path(
+        "backend/cluster-desktop-states/<int:pk>",
+        BackendClusterDesktopStates.as_view(),
+        name="backend-cluster-desktop-states",
+    ),
+    path(
         "backend/cluster_destroy/<int:pk>",
         BackendDestroyCluster.as_view(),
         name="backend-destroy-cluster",

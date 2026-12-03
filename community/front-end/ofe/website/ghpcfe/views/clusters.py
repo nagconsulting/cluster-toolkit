@@ -63,7 +63,7 @@ from ..models import (
 )
 from ..serializers import ClusterSerializer
 from ..forms import ClusterForm, ClusterMountPointForm, ClusterPartitionForm, ContainerRegistryForm
-from ..cluster_manager import cloud_info, c2, utils
+from ..cluster_manager import cloud_info, c2, iap_gateway, utils
 from ..cluster_manager.clusterinfo import ClusterInfo
 from ..views.asyncview import BackendAsyncView
 
@@ -1241,6 +1241,20 @@ class BackendClusterStatus(LoginRequiredMixin, generic.View):
                     "delete and retry the cluster."
                 )
         return JsonResponse(payload)
+
+
+class BackendClusterDesktopStates(LoginRequiredMixin, generic.View):
+    """Each of a cluster's desktops' state (iap_gateway.desktop_states), for
+    the cluster page's desktop links. Visible to whoever the page shows the
+    desktops to."""
+
+    def get(self, request, pk, *args, **kwargs):
+        cluster = get_object_or_404(Cluster, pk=pk)
+        user = request.user
+        if not (user.has_admin_role() or user == cluster.owner
+                or cluster.authorised_users.filter(pk=user.pk).exists()):
+            return JsonResponse({}, status=403)
+        return JsonResponse({"desktops": iap_gateway.desktop_states(cluster)})
 
 
 class BackendAuthUserGCP(BackendAsyncView):

@@ -78,11 +78,67 @@
   {% with urls=object.desktop_urls %}
   {% if urls and object.status == "r" %}
   {% for target, url in urls %}
-  <a class="btn btn-sm btn-outline-primary" href="{{ url }}" target="_blank" rel="noopener">
+  {# A link only once the desktop passes the load balancer's health check: #}
+  {# until then it is still installing, and would answer "no healthy upstream". #}
+  <a class="btn btn-sm btn-outline-primary disabled desktop-link" data-target="{{ target }}"
+     data-href="{{ url }}" target="_blank" rel="noopener" aria-disabled="true">
     Open {% if target == "login" %}login node{% else %}visualization{% endif %} desktop</a>
+  <span class="badge badge-secondary desktop-state" data-target="{{ target }}">Checking</span>
   {% endfor %}
   <br><small class="text-muted">Sign in with the same Google account you use here.
     The first visit starts your desktop, which can take a minute.</small>
+  <br><small class="text-muted" id="desktop-state-help" style="display: none;"></small>
+  <script>
+    (function () {
+      const STATES = {
+        ready: ["Ready", "badge-success"],
+        starting: ["Installing", "badge-warning"],
+        unhealthy: ["Not responding", "badge-danger"],
+        unknown: ["Status unavailable", "badge-secondary"],
+      };
+      const help = document.getElementById("desktop-state-help");
+
+      // Returns whether any desktop may still change state.
+      function render(desktops) {
+        let pending = false;
+        let messages = [];
+        document.querySelectorAll(".desktop-state").forEach(function (badge) {
+          const target = badge.dataset.target;
+          const state = STATES[desktops[target]] ? desktops[target] : "unknown";
+          badge.textContent = STATES[state][0];
+          badge.className = "badge desktop-state " + STATES[state][1];
+          const link = document.querySelector('.desktop-link[data-target="' + target + '"]');
+          if (state === "ready") {
+            link.href = link.dataset.href;
+            link.classList.remove("disabled");
+            link.removeAttribute("aria-disabled");
+          }
+          if (state === "starting" || state === "unknown") pending = true;
+          if (state === "starting") {
+            messages.push("A desktop installs after its host starts, which can take up to 30 minutes.");
+          } else if (state === "unhealthy") {
+            messages.push("A desktop not responding 30 minutes after its host started has likely failed to install: check the host's startup logs.");
+          }
+        });
+        help.textContent = [...new Set(messages)].join(" ");
+        help.style.display = messages.length ? "" : "none";
+        return pending;
+      }
+
+      function poll() {
+        $.ajax({
+          url: "{% url 'backend-cluster-desktop-states' object.id %}",
+          type: "GET",
+          dataType: "json",
+          success: function (data) {
+            if (render(data.desktops || {})) setTimeout(poll, 15000);
+          },
+          error: function () { setTimeout(poll, 30000); },
+        });
+      }
+      poll();
+    })();
+  </script>
   {% elif urls %}
   Available once the cluster is ready.
   {% else %}

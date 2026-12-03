@@ -36,6 +36,7 @@ import logging
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from django.template import engines as template_engines
@@ -89,6 +90,60 @@ def cluster_desktop_routes(project_id):
 # Each app's routes in a project: a function (project_id) -> iterable of
 # Route. Hostnames must be unique across sources.
 ROUTE_SOURCES = (cluster_desktop_routes,)
+
+
+# A desktop host installs its desktop after it boots, and fails the load
+# balancer's health check until that is done. Matches
+# login_startup_scripts_timeout in cluster_config.yaml.j2.
+DESKTOP_INSTALL_SECONDS = 1800
+
+# Cluster states in which its desktops may not exist or be installed yet.
+_DEPLOYING_CLUSTER_STATES = ("n", "c", "i", "re")
+
+
+def desktop_states(cluster):
+    """{target: state} for each of a cluster's desktops, read from its
+    backend service's health check: the check whose failure the load
+    balancer reports as "no healthy upstream". The cluster itself is ready
+    once Slurm is; its desktops keep installing after that.
+
+      ready      an endpoint passes the health check
+      starting   none does yet, while the cluster is deploying or within
+                 DESKTOP_INSTALL_SECONDS of the host booting
+      unhealthy  none does, after that
+      unknown    the health could not be read
+    """
+    credentials = cluster.cloud_credential.detail
+    deploying = cluster.status in _DEPLOYING_CLUSTER_STATES
+    states = {}
+    for target in cluster.desktop_targets():
+        try:
+            endpoints = cloud_info.get_backend_health(
+                credentials, cluster.desktop_backend_name(target)
+            )
+            if endpoints and any(s == "HEALTHY" for _, s in endpoints):
+                states[target] = "ready"
+            elif deploying or endpoints == [] or any(
+                _recently_started(credentials, link) for link, _ in endpoints or []
+            ):
+                # endpoints == []: the health check has not run yet.
+                states[target] = "starting"
+            else:
+                states[target] = "unhealthy"
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("Could not read health of %s's %s desktop",
+                           cluster.cloud_id, target, exc_info=True)
+            states[target] = "unknown"
+    return states
+
+
+def _recently_started(credentials, instance_link):
+    started = cloud_info.get_instance_last_start(credentials, instance_link)
+    if not started:
+        return False
+    started = datetime.fromisoformat(started.replace("Z", "+00:00"))
+    return (datetime.now(timezone.utc) - started
+            < timedelta(seconds=DESKTOP_INSTALL_SECONDS))
 
 
 def sync_project(project_id, exclude=None):

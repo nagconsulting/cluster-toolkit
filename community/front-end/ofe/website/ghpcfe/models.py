@@ -881,49 +881,6 @@ class Cluster(CloudResource):
             for target in self.desktop_targets()
         ]
 
-    def ssh_hosts(self):
-        """How to reach each login node and the visualization desktop over
-        SSH: a gcloud command, a Cloud Console SSH-in-browser link and, on a
-        host serving a desktop, the command that tunnels to its broker."""
-        targets = self.desktop_targets()
-        # (label, instance name, has a public IP, serves a desktop)
-        hosts = [
-            (f"Login node {index}", login.cloud_id, bool(login.public_ip),
-             "login" in targets)
-            for index, login in enumerate(self.login_nodes.all(), start=1)
-        ]
-        if "viz" in targets:
-            # novnc-desktop names it <deployment_name>-<name_prefix>-<index>;
-            # see desktop_config.yaml.j2. It has no public IP.
-            hosts.append(
-                ("Visualization desktop", f"{self.cloud_id}-viz-0", False, True)
-            )
-        result = []
-        for label, name, public, desktop in hosts:
-            command = (
-                f"gcloud compute ssh {name} --project {self.project_id} "
-                f"--zone {self.cloud_zone}"
-            )
-            if not public:
-                command += " --tunnel-through-iap"
-            result.append(
-                {
-                    "label": label,
-                    "name": name,
-                    "command": command,
-                    "console_url": (
-                        "https://ssh.cloud.google.com/v2/ssh/projects/"
-                        f"{self.project_id}/zones/{self.cloud_zone}/instances/{name}"
-                    ),
-                    "tunnel_command": (
-                        f"{command} -- -N "
-                        "-L 6080:/run/ghpc-remote-desktop/broker.sock"
-                        if desktop else ""
-                    ),
-                }
-            )
-        return result
-
     def get_access_key(self):
         return Token.objects.get(user=self.owner)
 

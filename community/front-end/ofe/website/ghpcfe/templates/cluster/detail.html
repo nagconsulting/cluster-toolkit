@@ -73,9 +73,7 @@
   {% endif %}
 </p>
 <p><b>Login node(s) type:</b> {{object.login_node_instance_type }} with {{ object.login_node_disk_size }} GB {{ object.login_node_disk_type }} boot disk.</p>
-{% comment %}Desktops and SSH: for administrators and the cluster's own users, as the cluster list shows it.{% endcomment %}
-{% if admin_view == 1 or user == object.owner or user in object.authorised_users.all %}
-{% if object.desktop_targets %}
+{% if object.desktop_targets %}{% if admin_view == 1 or user == object.owner or user in object.authorised_users.all %}
 <p><b>Remote desktops:</b>
   {% with urls=object.desktop_urls %}
   {% if urls and object.status == "r" %}
@@ -83,49 +81,16 @@
   <a class="btn btn-sm btn-outline-primary" href="{{ url }}" target="_blank" rel="noopener">
     Open {% if target == "login" %}login node{% else %}visualization{% endif %} desktop</a>
   {% endfor %}
-  <br><small class="text-muted">
-    Opens in a new tab. Sign in with the same Google account you use here.
-    The first visit starts your desktop, which can take a minute. Each
-    desktop has a terminal, for a shell on its host.
-  </small>
+  <br><small class="text-muted">Sign in with the same Google account you use here.
+    The first visit starts your desktop, which can take a minute.</small>
   {% elif urls %}
   Available once the cluster is ready.
   {% else %}
-  No remote desktop gateway is deployed in this project yet, so desktops are
-  reachable only over an SSH tunnel: see <i>SSH access</i> below.
+  Available once a <a href="{% url 'desktop-gateways' %}">desktop gateway</a> is deployed in this project.
   {% endif %}
   {% endwith %}
 </p>
-{% endif %}
-{% if object.status == "r" %}
-{% with hosts=object.ssh_hosts %}
-{% if hosts %}
-<div><b>SSH access:</b>
-  <ul class="list-unstyled ml-3 mb-1">
-  {% for host in hosts %}
-  <li class="mb-2">
-    {{ host.label }} ({{ host.name }})
-    <a class="btn btn-sm btn-outline-secondary ml-1" href="{{ host.console_url }}" target="_blank" rel="noopener">
-      SSH in browser</a>
-    <br><code style="user-select: all">{{ host.command }}</code>
-    {% if host.tunnel_command %}
-    <br><small class="text-muted">Desktop over SSH, then browse to
-      <code>http://localhost:6080/vnc.html</code>:</small>
-    <br><code style="user-select: all">{{ host.tunnel_command }}</code>
-    {% endif %}
-  </li>
-  {% endfor %}
-  </ul>
-  <small class="text-muted">
-    Needs OS Login access to the project (<code>roles/compute.osLogin</code>)
-    and, for hosts without a public IP, <code>roles/iap.tunnelResourceAccessor</code>.
-    SSH in browser also needs access to the project in the Cloud Console.
-  </small>
-</div>
-{% endif %}
-{% endwith %}
-{% endif %}
-{% endif %}
+{% endif %}{% endif %}
 <p id="status-p">
   <b>Status:</b>
   {% if cluster.status == "c" or cluster.status == "i" or cluster.status == "t" or cluster.status == "n" %}

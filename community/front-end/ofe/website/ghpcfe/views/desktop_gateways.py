@@ -19,12 +19,11 @@ import logging
 from asgiref.sync import sync_to_async
 from django.contrib import messages
 from django.contrib.auth.views import redirect_to_login
-from django.core.paginator import Paginator
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views import generic
-from django.views.generic.edit import CreateView
+from django.views.generic.edit import CreateView, DeleteView
 
 from ..cluster_manager import cloud_info
 from ..cluster_manager.desktop_gateway import DesktopGatewayInfo, get_log_file
@@ -41,24 +40,25 @@ _BUSY = ("c", "u", "t")
 
 
 class DesktopGatewayListView(SuperUserRequiredMixin, generic.ListView):
-    """Each project's gateway, the DNS records it needs and its routes"""
+    """Each project's gateway, the DNS records it needs and its desktops"""
 
     model = DesktopGateway
     template_name = "desktop_gateway/list.html"
 
     def get_queryset(self):
-        return DesktopGateway.objects.exclude(status="d").order_by("id")
+        return DesktopGateway.objects.order_by("id")
 
     def get_context_data(self, *args, **kwargs):
         context = super().get_context_data(*args, **kwargs)
-        refresh = "recheck" in self.request.GET
         gateways = []
         for gateway in context["object_list"]:
             info = DesktopGatewayInfo(gateway)
-            # Only a deployed gateway has records worth checking.
-            dns = info.dns_status(refresh) if gateway.status in ("r", "u") else None
-            records = dns["records"] if dns else gateway.dns_records()
-            gateways.append((gateway, len(info.routes()), dns, records))
+            deployed = gateway.status in ("r", "u")
+            gateways.append({
+                "gateway": gateway,
+                "routes": info.routes() if gateway.status != "d" else [],
+                "certificate": info.certificate_state() if deployed else None,
+            })
         context["gateways"] = gateways
         context["loading"] = any(
             gateway.status in _BUSY for gateway in context["object_list"]
@@ -137,6 +137,31 @@ class DesktopGatewayCreateView2(SuperUserRequiredMixin, CreateView):
         return HttpResponseRedirect(
             reverse("backend-desktop-gateway-deploy", kwargs={"pk": self.object.pk})
         )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["navtab"] = "desktop-gateway"
+        return context
+
+
+class DesktopGatewayDeleteView(SuperUserRequiredMixin, DeleteView):
+    """Delete the record of a gateway that has nothing in the cloud"""
+
+    model = DesktopGateway
+    template_name = "desktop_gateway/check_delete.html"
+
+    def form_valid(self, form):
+        if self.object.status not in ("n", "d"):
+            messages.error(
+                self.request,
+                "Cannot delete - destroy the gateway first.",
+            )
+            return HttpResponseRedirect(reverse("desktop-gateways"))
+        messages.success(self.request, f"{self.object} deleted.")
+        return super().form_valid(form)
+
+    def get_success_url(self):
+        return reverse("desktop-gateways")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -229,53 +254,3 @@ class BackendDestroyDesktopGateway(BackendAsyncView):
         if args:
             await self.create_task("Destroy desktop gateway", *args)
         return HttpResponseRedirect(reverse("desktop-gateways"))
-
-
-class DesktopGatewayDesktopsView(SuperUserRequiredMixin, generic.DetailView):
-    """Every desktop a gateway routes to, with its health"""
-
-    model = DesktopGateway
-    template_name = "desktop_gateway/desktops.html"
-    page_size = 25
-    filters = (
-        ("all", "All"),
-        ("login", "Login"),
-        ("viz", "Visualization"),
-        ("unhealthy", "Not healthy"),
-    )
-
-    @staticmethod
-    def _matches(desktop, kind):
-        if kind in ("login", "viz"):
-            return desktop["target"] == kind
-        if kind == "unhealthy":
-            return desktop["health"] != "healthy"
-        return True
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        desktops = DesktopGatewayInfo(self.object).desktops(
-            refresh="recheck" in self.request.GET
-        )
-
-        query = self.request.GET.get("q", "").strip().lower()
-        if query:
-            desktops = [
-                d for d in desktops
-                if query in d["cluster"].name.lower() or query in d["host"]
-            ]
-        kind = self.request.GET.get("filter", "all")
-        if kind not in dict(self.filters):
-            kind = "all"
-
-        context["filters"] = [
-            (key, label, sum(1 for d in desktops if self._matches(d, key)))
-            for key, label in self.filters
-        ]
-        page = Paginator(
-            [d for d in desktops if self._matches(d, kind)], self.page_size
-        ).get_page(self.request.GET.get("page"))
-        context.update(
-            {"page": page, "query": query, "kind": kind, "navtab": "desktop-gateway"}
-        )
-        return context

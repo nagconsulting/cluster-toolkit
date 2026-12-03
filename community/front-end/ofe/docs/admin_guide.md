@@ -419,7 +419,8 @@ desktops are published at
 `https://<cluster>-<login|viz>.<domain>/vnc.html` by the project's *remote
 desktop gateway*: one HTTPS load balancer behind Identity-Aware Proxy, shared
 by every cluster in the project. Without a gateway, desktops are reachable
-only over an SSH tunnel; the cluster's detail page shows the commands.
+only over an SSH tunnel to the host's desktop broker (see
+`community/modules/remote-desktop`).
 
 To add a gateway, from *Desktop Gateways* click *Add desktop gateway*, choose
 the credential (and so the project), then give a DNS domain you control and
@@ -428,7 +429,8 @@ Before deploying, enable the Certificate Manager and Identity-Aware Proxy APIs
 in the project and configure its OAuth consent screen. Once it is deployed,
 create the two DNS records the *Desktop Gateways* page lists: a wildcard `A`
 record for the address, and a `CNAME` that authorises the gateway's wildcard
-certificate. The page checks both, and the certificate's state.
+certificate. The page shows the certificate's state, which becomes *Active*
+once both records resolve.
 
 The gateway is a Cluster Toolkit deployment of its own, with two groups,
 each deployed with `gcluster deploy --only`. The certificate group is created

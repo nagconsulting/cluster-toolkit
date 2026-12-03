@@ -74,9 +74,9 @@ urlpatterns = [
         name="desktop-gateway-log",
     ),
     path(
-        "desktop-gateways/<int:pk>/desktops/",
-        DesktopGatewayDesktopsView.as_view(),
-        name="desktop-gateway-desktops",
+        "desktop-gateways/<int:pk>/delete/",
+        DesktopGatewayDeleteView.as_view(),
+        name="desktop-gateway-delete",
     ),
     path("applications/", ApplicationListView.as_view(), name="applications"),
     path("jobs/", JobListView.as_view(), name="jobs"),

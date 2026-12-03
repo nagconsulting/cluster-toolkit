@@ -24,7 +24,6 @@ import archspec.cpu
 import google.cloud.exceptions
 import googleapiclient.discovery
 import googleapiclient.errors
-import requests
 from google.cloud import storage as gcs
 import google.cloud.secretmanager as secretmanager
 from google.cloud.billing_v1.services import cloud_catalog
@@ -421,19 +420,6 @@ def _get_gcp_subnets(credentials):
     return subnets
 
 
-def get_backend_health(credentials, backend_service, group):
-    """Health states of a backend service's endpoints in one group, such as
-    ["HEALTHY"]. Empty until the load balancer has checked them."""
-    (project, client) = _get_gcp_client(credentials)
-    response = client.backendServices().getHealth(
-        project=project, backendService=backend_service, body={"group": group}
-    ).execute()
-    return [
-        status.get("healthState", "UNKNOWN")
-        for status in response.get("healthStatus", [])
-    ]
-
-
 def get_managed_certificate_state(credentials, name):
     """A Certificate Manager certificate's state (ACTIVE, PROVISIONING,
     FAILED), or None if it does not exist."""
@@ -449,30 +435,6 @@ def get_managed_certificate_state(credentials, name):
             return None
         raise
     return certificate.get("managed", {}).get("state")
-
-
-# DNS-over-HTTPS: answers as the internet sees them, not as this host's
-# resolver has cached them, and for record types the socket module cannot ask.
-PUBLIC_DNS_URL = "https://dns.google/resolve"
-_DNS_TYPE_CODES = {"A": 1, "CNAME": 5}
-
-
-def get_public_dns_records(name, record_type):
-    """The values a public resolver returns for a name, without trailing dots;
-    an empty list if the name has no such record."""
-    response = requests.get(
-        PUBLIC_DNS_URL, params={"name": name, "type": record_type}, timeout=5
-    )
-    response.raise_for_status()
-    answer = response.json()
-    # Anything but NOERROR (0) or NXDOMAIN (3) means the lookup itself failed.
-    if answer.get("Status") not in (0, 3):
-        raise RuntimeError(f"DNS lookup of {name} failed: {answer}")
-    return [
-        entry["data"].rstrip(".").lower()
-        for entry in answer.get("Answer", [])
-        if entry.get("type") == _DNS_TYPE_CODES[record_type]
-    ]
 
 
 def get_gcp_global_addresses(credentials):

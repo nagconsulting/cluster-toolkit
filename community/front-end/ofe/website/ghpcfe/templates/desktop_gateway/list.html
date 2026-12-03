@@ -22,115 +22,104 @@
   {% endif %}
 {% endblock %}
 
-{% block extrameta %}{% include "desktop_gateway/_m3.html" %}{% endblock %}
-
 {% block content %}
-<div class="m3">
   <h2>Remote Desktop Gateways</h2>
-  <p class="m3-body-medium">
-    A gateway publishes every cluster desktop in its project at
-    <code>https://&lt;cluster&gt;-&lt;desktop&gt;.&lt;domain&gt;</code>, behind
+  <p>A gateway publishes every cluster desktop in its project at
+    <code>https://&lt;cluster&gt;-&lt;login|viz&gt;.&lt;domain&gt;</code>, behind
     Identity-Aware Proxy. Users sign in with Google, and each also needs the
-    OS Login role (<code>roles/compute.osLogin</code>) in the project.
-  </p>
+    OS Login role (<code>roles/compute.osLogin</code>) in the project.</p>
 
-  {% for gateway, desktop_count, dns, records in gateways %}
-  <div class="m3-card">
-    <div class="m3-card-header">
-      <div style="flex:1; min-width:0;">
-        <p class="m3-title-large">{{ gateway.domain }}</p>
-        <div class="m3-body-medium">Project {{ gateway.project_id }} &middot; {{ gateway.address }}</div>
-      </div>
-      {% if gateway.status == "r" %}
-      <span class="m3-chip m3-chip--success"><span class="material-symbols-outlined">check_circle</span>Ready</span>
-      {% elif gateway.status == "e" %}
-      <span class="m3-chip m3-chip--error"><span class="material-symbols-outlined">error</span>Failed</span>
-      {% elif gateway.status in "cut" %}
-      <span class="m3-chip m3-chip--warning"><span class="material-symbols-outlined">progress_activity</span>{{ gateway.get_status_display }}</span>
-      {% else %}
-      <span class="m3-chip">{{ gateway.get_status_display }}</span>
-      {% endif %}
-    </div>
-
-    <div class="m3-label">DNS records</div>
-    <table class="m3-dns">
-      {% for record in records %}
+  {% if gateways %}
+  <div class="table-responsive" style="min-height:20em;">
+  <table class="table align-middle">
+    <thead>
       <tr>
-        <td><code>{{ record.name }}</code></td>
-        <td>{{ record.type }}</td>
-        <td><code>{{ record.data }}</code></td>
-        <td style="text-align:right;">
-          {% if record.state == "ok" %}
-          <span class="m3-chip m3-chip--success"><span class="material-symbols-outlined">check</span>Resolves</span>
-          {% elif record.state == "outdated" %}
-          <span class="m3-chip m3-chip--error"><span class="material-symbols-outlined">sync_problem</span>Outdated</span>
-          {% elif record.state == "missing" %}
-          <span class="m3-chip m3-chip--warning"><span class="material-symbols-outlined">schedule</span>Not found</span>
-          {% elif record.state == "unknown" %}
-          <span class="m3-chip">Unknown</span>
+        <th scope="col">#</th>
+        <th scope="col">Domain</th>
+        <th scope="col">Project</th>
+        <th scope="col">Address</th>
+        <th scope="col">Status</th>
+        <th scope="col">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for item in gateways %}{% with gateway=item.gateway %}
+      <tr>
+        <th>{{ gateway.id }}</th>
+        <td>{{ gateway.domain }}</td>
+        <td>{{ gateway.project_id }}</td>
+        <td>{{ gateway.address }}</td>
+        <td>
+          {% if gateway.status in "cut" %}
+          <img src="/static/img/loading.gif" style="width:32px;height:32px;" alt="">
+          {% elif gateway.status == "r" %}
+          <img src="/static/img/status-ready.png" style="width:32px;height:32px;" alt="">
+          {% elif gateway.status == "n" %}
+          <img src="/static/img/status-configured.png" style="width:30px;height:32px;" alt="">
+          {% elif gateway.status == "d" %}
+          <img src="/static/img/status-deleted.png" style="width:29px;height:32px;" alt="">
           {% endif %}
+          {{ gateway.get_status_display }}
+        </td>
+        <td>
+          <div class="dropdown">
+            <button class="btn btn-outline-secondary dropdown-toggle" type="button" id="dropdownMenuButton{{ gateway.id }}" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+              Actions
+            </button>
+            <div class="dropdown-menu" aria-labelledby="dropdownMenuButton{{ gateway.id }}">
+              {% if gateway.status in "ne" %}
+              <a class="dropdown-item" href="{% url 'backend-desktop-gateway-deploy' gateway.id %}">Deploy</a>
+              {% endif %}
+              {% if gateway.status in "re" %}
+              <a class="dropdown-item" href="{% url 'desktop-gateway-destroy' gateway.id %}">Destroy</a>
+              {% endif %}
+              {% if gateway.status in "nd" %}
+              <a class="dropdown-item" href="{% url 'desktop-gateway-delete' gateway.id %}">Delete</a>
+              {% endif %}
+              {% if gateway.status != "n" %}
+              <a class="dropdown-item" href="{% url 'desktop-gateway-log' gateway.id %}" target="_blank" rel="noopener">Log</a>
+              {% endif %}
+            </div>
+          </div>
         </td>
       </tr>
-      {% if record.state == "outdated" %}
-      <tr>
-        <td colspan="4" class="m3-body-medium">
-          Currently <code>{{ record.found|join:", " }}</code>. Update the record to the value above.
-        </td>
-      </tr>
-      {% endif %}
-      {% endfor %}
-    </table>
-    {% if not gateway.certificate_dns_record %}
-    <p class="m3-body-medium">The certificate's record appears here once the gateway is deployed.</p>
-    {% endif %}
-
-    {% if dns %}
-    <div class="m3-label">Certificate</div>
-    <div class="m3-body-medium">
-      {% if dns.certificate == "ACTIVE" %}
-      <span class="m3-chip m3-chip--success"><span class="material-symbols-outlined">verified</span>Active</span>
-      {% elif dns.certificate == "PROVISIONING" %}
-      <span class="m3-chip m3-chip--warning"><span class="material-symbols-outlined">schedule</span>Provisioning</span>
-      {% if dns.certificate_record_ok %}
-      Its record resolves; Google can take a while to issue it.
-      {% else %}
-      Waiting for its DNS record.
-      {% endif %}
-      {% elif dns.certificate == "FAILED" %}
-      <span class="m3-chip m3-chip--error"><span class="material-symbols-outlined">error</span>Failed</span>
-      {% else %}
-      <span class="m3-chip">Unknown</span>
-      {% endif %}
-    </div>
-    {% endif %}
-
-    <div class="m3-card-actions">
-      {% if dns and not dns.settled %}
-      <a href="?recheck=1" class="m3-btn m3-btn--text"><span class="material-symbols-outlined">refresh</span>Re-check</a>
-      {% endif %}
-      {% if gateway.status in "re" and not desktop_count %}
-      <a href="{% url 'desktop-gateway-destroy' gateway.id %}" class="m3-btn m3-btn--danger">Destroy</a>
-      {% endif %}
-      {% if gateway.status != "n" %}
-      <a href="{% url 'desktop-gateway-log' gateway.id %}" class="m3-btn m3-btn--text" target="_blank" rel="noopener">
-        <span class="material-symbols-outlined">description</span>Log</a>
-      {% endif %}
-      {% if gateway.status in "ne" %}
-      <a href="{% url 'backend-desktop-gateway-deploy' gateway.id %}" class="m3-btn m3-btn--filled">Deploy</a>
-      {% endif %}
-      {% if desktop_count %}
-      <a href="{% url 'desktop-gateway-desktops' gateway.id %}" class="m3-btn m3-btn--tonal">
-        <span class="material-symbols-outlined">desktop_windows</span>View desktops ({{ desktop_count }})</a>
-      {% else %}
-      <span class="m3-body-medium" style="align-self:center;">No desktops routed yet</span>
-      {% endif %}
-    </div>
+    {% endwith %}{% endfor %}
+    </tbody>
+  </table>
   </div>
-  {% empty %}
-  <p class="m3-body-medium">No desktop gateways yet.</p>
-  {% endfor %}
 
-  <a href="{% url 'desktop-gateway-create' %}" class="m3-btn m3-btn--filled">
-    <span class="material-symbols-outlined">add</span>Add desktop gateway</a>
-</div>
+  {% for item in gateways %}{% with gateway=item.gateway %}{% if gateway.status != "d" %}
+  <h4>{{ gateway.domain }}</h4>
+  <p><b>DNS records</b> to create in the domain's DNS zone:</p>
+  <table class="table table-sm">
+    <thead><tr><th>Name</th><th>Type</th><th>Data</th></tr></thead>
+    <tbody>
+    {% for record in gateway.dns_records %}
+      <tr><td><code>{{ record.name }}</code></td><td>{{ record.type }}</td><td><code>{{ record.data }}</code></td></tr>
+    {% endfor %}
+    {% if not gateway.certificate_dns_record %}
+      <tr><td colspan="3" class="text-muted">The certificate's record appears here once the gateway is deployed.</td></tr>
+    {% endif %}
+    </tbody>
+  </table>
+  {% if item.certificate %}
+  <p><b>Certificate:</b> {{ item.certificate|title }}{% if item.certificate == "PROVISIONING" %}
+    <small class="text-muted">&mdash; issued once both records resolve, which can take a while.</small>{% endif %}</p>
+  {% endif %}
+  <p><b>Desktops:</b>
+  {% for route in item.routes %}
+    <br><a href="{% url 'cluster-detail' route.cluster.id %}">{{ route.cluster.name }}</a>
+    ({% if route.target == "login" %}login node{% else %}visualization{% endif %}):
+    <a href="{{ route.url }}" target="_blank" rel="noopener">{{ route.host }}</a>
+  {% empty %}
+    none yet. Turn on <i>Remote Desktops</i> in a cluster's settings.
+  {% endfor %}
+  </p>
+  {% endif %}{% endwith %}{% endfor %}
+  {% else %}
+    <p>There are no desktop gateways yet.</p>
+  {% endif %}
+
+  <br/>
+  <a href="{% url 'desktop-gateway-create' %}" class="btn btn-primary">Add desktop gateway</a>
 {% endblock %}

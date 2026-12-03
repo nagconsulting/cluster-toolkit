@@ -28,13 +28,10 @@ import fcntl
 import json
 import logging
 import subprocess
-import time
 from contextlib import contextmanager
-from datetime import timedelta
 from pathlib import Path
 
 from django.template import engines as template_engines
-from django.utils import timezone
 
 from website.settings import SITE_NAME
 from . import cloud_info
@@ -45,44 +42,6 @@ logger = logging.getLogger(__name__)
 
 # A desktop is routable while its cluster's backend services exist.
 _DEPLOYED_CLUSTER_STATES = ("i", "r", "re", "s")
-
-# Status pages call the Compute and Certificate Manager APIs; reuse answers
-# briefly, so a page refresh does not repeat every call.
-STATUS_CACHE_SECONDS = 30
-_status_cache = {}
-
-
-def _cached(key, fetch, refresh=False):
-    now = time.time()
-    hit = _status_cache.get(key)
-    if hit and not refresh and now - hit[0] < STATUS_CACHE_SECONDS:
-        return hit[1]
-    value = fetch()
-    _status_cache[key] = (now, value)
-    return value
-
-
-# A desktop host installs its desktop at boot, and fails health checks until
-# it is done. Matches login_startup_scripts_timeout in cluster_config.yaml.j2.
-DESKTOP_INSTALL_SECONDS = 1800
-
-
-def _installing(cluster):
-    started = cluster.initialization_started
-    return cluster.status == "i" or bool(
-        started
-        and timezone.now() - started < timedelta(seconds=DESKTOP_INSTALL_SECONDS)
-    )
-
-
-def _health(states, installing=False):
-    """One word for a desktop's endpoints: any healthy host is enough."""
-    if "HEALTHY" in states:
-        return "healthy"
-    if not states or installing:
-        return "starting"
-    return "unhealthy"
-
 
 def get_log_file(gateway) -> Path:
     """The gateway's gcluster.log, shown on the gateways page."""
@@ -177,7 +136,8 @@ class DesktopGatewayInfo:
     # ------------------------------------------------------------ queries
 
     def routes(self, exclude=None):
-        """[{host, backend_service}] for every desktop the gateway serves."""
+        """[{host, url, backend_service, cluster, target}] for every desktop
+        the gateway serves."""
         project_id = self.gateway.project_id
         routes = []
         clusters = Cluster.objects.filter(
@@ -187,17 +147,14 @@ class DesktopGatewayInfo:
             if cluster == exclude or cluster.project_id != project_id:
                 continue
             for target in cluster.desktop_targets():
-                backend = cluster.desktop_backend_name(target)
+                host = self.gateway.hostname(cluster, target)
                 routes.append(
                     {
-                        "host": self.gateway.hostname(cluster, target),
+                        "host": host,
+                        "url": f"https://{host}/vnc.html",
                         "backend_service": (
-                            f"projects/{project_id}/global/backendServices/{backend}"
-                        ),
-                        "backend_name": backend,
-                        "endpoint_group": (
-                            f"projects/{project_id}/zones/{cluster.cloud_zone}/"
-                            f"networkEndpointGroups/{backend}"
+                            f"projects/{project_id}/global/backendServices/"
+                            f"{cluster.desktop_backend_name(target)}"
                         ),
                         "cluster": cluster,
                         "target": target,
@@ -205,81 +162,17 @@ class DesktopGatewayInfo:
                 )
         return routes
 
-    def dns_status(self, refresh=False):
-        """Each DNS record the gateway needs, with whether the internet sees
-        it ("ok", "outdated", "missing" or "unknown") and what it sees
-        instead; and, separately, the certificate's state, which reaches
-        ACTIVE some time after its authorising record resolves."""
-
-        def check(record):
-            # Any name under the wildcard will do.
-            name = record["name"].rstrip(".").replace("*", "ofe-check", 1)
-            expected = record["data"].rstrip(".").lower()
-            try:
-                found = cloud_info.get_public_dns_records(name, record["type"])
-            except Exception:  # pylint: disable=broad-except
-                logger.warning("Could not look up %s", name, exc_info=True)
-                return {**record, "state": "unknown", "found": []}
-            if expected in found:
-                state = "ok"
-            else:
-                state = "outdated" if found else "missing"
-            return {**record, "state": state, "found": found}
-
-        def fetch():
-            try:
-                certificate = cloud_info.get_managed_certificate_state(
-                    self.gateway.cloud_credential.detail, self.deployment_name
-                )
-            except Exception:  # pylint: disable=broad-except
-                logger.warning("Could not read certificate state", exc_info=True)
-                certificate = "UNKNOWN"
-            records = [check(record) for record in self.gateway.dns_records()]
-            return {
-                "records": records,
-                "certificate": certificate,
-                "certificate_record_ok": any(
-                    record["type"] == "CNAME" and record["state"] == "ok"
-                    for record in records
-                ),
-                "settled": certificate == "ACTIVE"
-                and all(record["state"] == "ok" for record in records),
-            }
-
-        return _cached(("dns", self.gateway.id), fetch, refresh)
-
-    def desktops(self, refresh=False):
-        """Each routed desktop, with its health from the load balancer."""
-
-        def fetch():
-            credentials = self.gateway.cloud_credential.detail
-            desktops = []
-            for route in self.routes():
-                try:
-                    health = _health(
-                        cloud_info.get_backend_health(
-                            credentials, route["backend_name"], route["endpoint_group"]
-                        ),
-                        _installing(route["cluster"]),
-                    )
-                except Exception:  # pylint: disable=broad-except
-                    logger.warning(
-                        "Could not read health of %s", route["backend_name"],
-                        exc_info=True,
-                    )
-                    health = "unknown"
-                desktops.append(
-                    {
-                        "cluster": route["cluster"],
-                        "target": route["target"],
-                        "host": route["host"],
-                        "url": f"https://{route['host']}/vnc.html",
-                        "health": health,
-                    }
-                )
-            return desktops
-
-        return _cached(("desktops", self.gateway.id), fetch, refresh)
+    def certificate_state(self):
+        """The certificate's state (ACTIVE, PROVISIONING, FAILED), None
+        before it exists, or "UNKNOWN" if it cannot be read. It becomes
+        ACTIVE some time after its DNS record resolves."""
+        try:
+            return cloud_info.get_managed_certificate_state(
+                self.gateway.cloud_credential.detail, self.deployment_name
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("Could not read certificate state", exc_info=True)
+            return "UNKNOWN"
 
     # ------------------------------------------------------------ internals
 

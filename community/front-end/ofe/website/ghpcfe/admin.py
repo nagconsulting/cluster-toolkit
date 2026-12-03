@@ -208,17 +208,6 @@ class ClusterAdmin(admin.ModelAdmin):
     _controller_node.short_description = "Controller Node IP"
 
 
-class DesktopGatewayAdmin(admin.ModelAdmin):
-    """ Custom ModelAdmin for DesktopGateway model """
-    list_display = ("id", "domain", "_project", "address", "status")
-    list_filter = ("status",)
-
-    def _project(self, obj):
-        return obj.project_id
-
-    _project.short_description = "Project"
-
-
 class ApplicationAdmin(admin.ModelAdmin):
     """ Custom ModelAdmin for Application model """
     list_display = ("id", "name", "install_loc", "compiler", "mpi", "status")
@@ -249,7 +238,7 @@ admin.site.register(ApplicationInstallationLocation)
 admin.site.register(VirtualNetwork, VirtualNetworkAdmin)
 admin.site.register(VirtualSubnet, VirtualSubnetAdmin)
 admin.site.register(Cluster, ClusterAdmin)
-admin.site.register(DesktopGateway, DesktopGatewayAdmin)
+admin.site.register(DesktopGateway)
 admin.site.register(ClusterPartition)
 admin.site.register(ComputeInstance)
 admin.site.register(Credential)

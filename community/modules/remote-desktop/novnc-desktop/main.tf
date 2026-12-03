@@ -84,4 +84,8 @@ module "client_startup_script" {
   labels          = local.labels
 
   runners = module.novnc_runtime.startup_runners
+
+  # The VM downloads its runners from this module's staging bucket; an
+  # account other than the default Compute Engine one needs read access.
+  bucket_viewers = var.service_account_email == null ? [] : ["serviceAccount:${var.service_account_email}"]
 }

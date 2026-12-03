@@ -117,7 +117,7 @@ variable "labels" {
 }
 
 variable "service_account_email" {
-  description = "Service account e-mail address to attach to the VM."
+  description = "Service account e-mail address to attach to the VM. It is given read access to the VM's startup-script bucket."
   type        = string
   default     = null
 }

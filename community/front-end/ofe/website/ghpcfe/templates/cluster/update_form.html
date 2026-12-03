@@ -820,7 +820,14 @@ function deletePartition(partitionId, row) {
     vizDesktopOptions.style.display = vizDesktopCheckbox.checked ? "block" : "none";
   }
 
-  vizDesktopCheckbox.addEventListener("change", toggleVizDesktopOptions);
+  vizDesktopCheckbox.addEventListener("change", function () {
+    toggleVizDesktopOptions();
+    // Machine types are only filled into visible selects, so a hidden one
+    // still holds just its saved value: fill it once it is shown.
+    if (vizDesktopCheckbox.checked) {
+      updateMachineAvailability();
+    }
+  });
   toggleVizDesktopOptions();
 </script>
 

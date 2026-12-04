@@ -38,6 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 from django.template import engines as template_engines
 from django.urls import reverse
@@ -61,6 +62,13 @@ class Route:
     resource: object      # the record it belongs to: sync's exclude
     link: str             # that record's page in OFE
     path: str = "/"
+    # How long the app may take to come up after its host starts, during
+    # which a failing health check reads as "starting"; None if it serves as
+    # soon as the host is up.
+    install_seconds: Optional[int] = None
+    # Whether its record is still being deployed, so its backend service may
+    # not exist or be serving yet.
+    deploying: bool = False
 
 
 # A desktop is routable while its cluster's backend services exist.
@@ -84,6 +92,8 @@ def cluster_desktop_routes(project_id):
                 resource=cluster,
                 link=reverse("cluster-detail", kwargs={"pk": cluster.pk}),
                 path="/vnc.html",
+                install_seconds=DESKTOP_INSTALL_SECONDS,
+                deploying=cluster.status in _DEPLOYING_CLUSTER_STATES,
             )
 
 
@@ -101,49 +111,63 @@ DESKTOP_INSTALL_SECONDS = 1800
 _DEPLOYING_CLUSTER_STATES = ("n", "c", "i", "re")
 
 
-def desktop_states(cluster):
-    """{target: state} for each of a cluster's desktops, read from its
-    backend service's health check: the check whose failure the load
-    balancer reports as "no healthy upstream". The cluster itself is ready
-    once Slurm is; its desktops keep installing after that.
+def backend_state(credentials, backend_service, install_seconds=None,
+                  deploying=False):
+    """An app's state from its backend service's health check: the check
+    whose failure the load balancer reports as "no healthy upstream".
+    {"state": state, "healthy": n, "total": m}, counting endpoints, where
+    state is
 
       ready      an endpoint passes the health check
-      starting   none does yet, while the cluster is deploying or within
-                 DESKTOP_INSTALL_SECONDS of the host booting
-      unhealthy  none does, after that
+      starting   none does yet: the check has not run, the app is still
+                 being deployed, or a host started less than
+                 install_seconds ago
+      unhealthy  none does, after that, or the backend service is missing
       unknown    the health could not be read
     """
+    try:
+        endpoints = cloud_info.get_backend_health(credentials, backend_service)
+        if endpoints is None:  # the backend service does not exist
+            return {"state": "starting" if deploying else "unhealthy",
+                    "healthy": 0, "total": 0}
+        healthy = sum(1 for _, state in endpoints if state == "HEALTHY")
+        if healthy:
+            state = "ready"
+        elif deploying or not endpoints or (install_seconds and any(
+            _recently_started(credentials, link, install_seconds)
+            for link, _ in endpoints
+        )):
+            state = "starting"
+        else:
+            state = "unhealthy"
+        return {"state": state, "healthy": healthy, "total": len(endpoints)}
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not read health of %s", backend_service,
+                       exc_info=True)
+        return {"state": "unknown", "healthy": None, "total": None}
+
+
+def desktop_states(cluster):
+    """{target: state} for each of a cluster's desktops (backend_state). The
+    cluster itself is ready once Slurm is; its desktops keep installing for
+    up to DESKTOP_INSTALL_SECONDS after their hosts start."""
     credentials = cluster.cloud_credential.detail
     deploying = cluster.status in _DEPLOYING_CLUSTER_STATES
-    states = {}
-    for target in cluster.desktop_targets():
-        try:
-            endpoints = cloud_info.get_backend_health(
-                credentials, cluster.desktop_backend_name(target)
-            )
-            if endpoints and any(s == "HEALTHY" for _, s in endpoints):
-                states[target] = "ready"
-            elif deploying or endpoints == [] or any(
-                _recently_started(credentials, link) for link, _ in endpoints or []
-            ):
-                # endpoints == []: the health check has not run yet.
-                states[target] = "starting"
-            else:
-                states[target] = "unhealthy"
-        except Exception:  # pylint: disable=broad-except
-            logger.warning("Could not read health of %s's %s desktop",
-                           cluster.cloud_id, target, exc_info=True)
-            states[target] = "unknown"
-    return states
+    return {
+        target: backend_state(
+            credentials, cluster.desktop_backend_name(target),
+            DESKTOP_INSTALL_SECONDS, deploying,
+        )["state"]
+        for target in cluster.desktop_targets()
+    }
 
 
-def _recently_started(credentials, instance_link):
+def _recently_started(credentials, instance_link, seconds):
     started = cloud_info.get_instance_last_start(credentials, instance_link)
     if not started:
         return False
     started = datetime.fromisoformat(started.replace("Z", "+00:00"))
-    return (datetime.now(timezone.utc) - started
-            < timedelta(seconds=DESKTOP_INSTALL_SECONDS))
+    return datetime.now(timezone.utc) - started < timedelta(seconds=seconds)
 
 
 def sync_project(project_id, exclude=None):
@@ -251,22 +275,39 @@ class IAPGatewayInfo:
         gateway serves, from ROUTE_SOURCES."""
         project_id = self.gateway.project_id
         routes = []
-        for source in ROUTE_SOURCES:
-            for route in source(project_id):
-                if exclude is not None and route.resource == exclude:
-                    continue
-                host = self.gateway.hostname(route.name)
-                routes.append({
-                    "host": host,
-                    "url": f"https://{host}{route.path}",
-                    "backend_service": (
-                        f"projects/{project_id}/global/backendServices/"
-                        f"{route.backend_service}"
-                    ),
-                    "title": route.title,
-                    "link": route.link,
-                })
+        for route in self._project_routes(exclude):
+            host = self.gateway.hostname(route.name)
+            routes.append({
+                "host": host,
+                "url": f"https://{host}{route.path}",
+                "backend_service": (
+                    f"projects/{project_id}/global/backendServices/"
+                    f"{route.backend_service}"
+                ),
+                "title": route.title,
+                "link": route.link,
+            })
         return routes
+
+    def route_states(self):
+        """{host: backend_state} for every route, for the gateway's page.
+        While the gateway is updating its routes, a newly routed app's backend
+        service may not exist yet, so it reads as starting."""
+        credentials = self.gateway.cloud_credential.detail
+        updating = self.gateway.status == "u"
+        return {
+            self.gateway.hostname(route.name): backend_state(
+                credentials, route.backend_service, route.install_seconds,
+                deploying=updating or route.deploying,
+            )
+            for route in self._project_routes(exclude=None)
+        }
+
+    def _project_routes(self, exclude):
+        for source in ROUTE_SOURCES:
+            for route in source(self.gateway.project_id):
+                if exclude is None or route.resource != exclude:
+                    yield route
 
     def dns_status(self):
         """The records the gateway needs, each with what public DNS answers

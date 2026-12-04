@@ -19,7 +19,7 @@ import logging
 from asgiref.sync import sync_to_async
 from django.contrib import messages
 from django.contrib.auth.views import redirect_to_login
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views import generic
@@ -86,6 +86,22 @@ class IAPGatewayDetailView(SuperUserRequiredMixin, generic.DetailView):
             "navtab": "iap-gateway",
         })
         return context
+
+
+class IAPGatewayStatesView(SuperUserRequiredMixin, generic.View):
+    """The certificate's state and each route's health (route_states), which
+    the detail page polls: a route works only once its DNS record resolves,
+    the certificate is active and its backend passes its health check."""
+
+    def get(self, request, pk):
+        gateway = get_object_or_404(IAPGateway, pk=pk)
+        if gateway.status not in ("r", "u"):
+            return JsonResponse({"certificate": None, "routes": {}})
+        info = IAPGatewayInfo(gateway)
+        return JsonResponse({
+            "certificate": info.certificate_state(),
+            "routes": info.route_states(),
+        })
 
 
 class IAPGatewayLogView(SuperUserRequiredMixin, StreamingFileView):

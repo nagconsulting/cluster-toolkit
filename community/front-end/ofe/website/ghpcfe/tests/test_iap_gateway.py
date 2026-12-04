@@ -362,5 +362,57 @@ class DesktopStateTests(unittest.TestCase):
         self.assertEqual(self._states(RuntimeError("403")), "unknown")
 
 
+class RouteStateTests(unittest.TestCase):
+    """route_states: every route's backend_state, keyed by host, with each
+    route's own install window and deploying flag."""
+
+    VM = DesktopStateTests.VM
+
+    def setUp(self):
+        utils = mock.MagicMock()
+        utils.load_config.return_value = {"baseDir": Path("/nonexistent")}
+        self.module = _load_iap_gateway(utils, mock.MagicMock())
+        self.cloud = self.module.cloud_info
+        self.cloud.get_instance_last_start.return_value = (
+            self.module.datetime.now(self.module.timezone.utc).isoformat())
+
+    def _route_states(self, health, gateway_status="r", **route):
+        self.cloud.get_backend_health.side_effect = lambda creds, be: health[be]
+        routes = [self.module.Route(name=name, backend_service=f"{name}-be",
+                                    title=name, resource=object(), link="/",
+                                    **route)
+                  for name in sorted({be[:-3] for be in health})]
+        with mock.patch.object(self.module, "ROUTE_SOURCES",
+                               (lambda project: routes,)):
+            info = self.module.IAPGatewayInfo(_Gateway(status=gateway_status))
+            return info.route_states()
+
+    def test_counts_healthy_endpoints_per_host(self):
+        states = self._route_states({
+            "a-be": [(self.VM, "HEALTHY"), (self.VM, "UNHEALTHY")],
+            "b-be": [(self.VM, "UNHEALTHY")],
+        })
+        self.assertEqual(states["a.d.example.com"],
+                         {"state": "ready", "healthy": 1, "total": 2})
+        # No install window: unhealthy at once, however recently it started.
+        self.assertEqual(states["b.d.example.com"]["state"], "unhealthy")
+
+    def test_install_window_applies_per_route(self):
+        states = self._route_states({"a-be": [(self.VM, "UNHEALTHY")]},
+                                    install_seconds=1800)
+        self.assertEqual(states["a.d.example.com"]["state"], "starting")
+
+    def test_missing_backend_is_starting_while_routes_update(self):
+        self.assertEqual(
+            self._route_states({"a-be": None})["a.d.example.com"]["state"],
+            "unhealthy")
+        self.assertEqual(
+            self._route_states({"a-be": None}, gateway_status="u")
+            ["a.d.example.com"]["state"], "starting")
+        self.assertEqual(
+            self._route_states({"a-be": None}, deploying=True)
+            ["a.d.example.com"]["state"], "starting")
+
+
 if __name__ == "__main__":
     unittest.main()

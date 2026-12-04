@@ -78,6 +78,11 @@ urlpatterns = [
         name="iap-gateway-log",
     ),
     path(
+        "iap-gateways/<int:pk>/states/",
+        IAPGatewayStatesView.as_view(),
+        name="iap-gateway-states",
+    ),
+    path(
         "iap-gateways/<int:pk>/delete/",
         IAPGatewayDeleteView.as_view(),
         name="iap-gateway-delete",

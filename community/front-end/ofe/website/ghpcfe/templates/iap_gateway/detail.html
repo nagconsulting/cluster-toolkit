@@ -91,14 +91,77 @@ window.onload = function (event) {
   <h5>Routes</h5>
   {% if routes %}
   <table class="table table-sm">
-    <thead><tr><th>App</th><th>Address</th></tr></thead>
+    <thead><tr><th>App</th><th>Address</th>{% if object.status in "ru" %}<th>Health</th>{% endif %}</tr></thead>
     <tbody>
     {% for route in routes %}
       <tr><td><a href="{{ route.link }}">{{ route.title }}</a></td>
-        <td><a href="{{ route.url }}" target="_blank" rel="noopener">{{ route.host }}</a></td></tr>
+        <td><a href="{{ route.url }}" target="_blank" rel="noopener">{{ route.host }}</a></td>
+        {% if object.status in "ru" %}
+        <td><span class="badge badge-secondary route-state" data-host="{{ route.host }}">Checking</span>
+          <small class="text-muted route-note" data-host="{{ route.host }}"></small></td>
+        {% endif %}</tr>
     {% endfor %}
     </tbody>
   </table>
+  {% if object.status in "ru" %}
+  <p class="text-muted" id="route-state-help" style="display: none;"><small></small></p>
+  <script>
+    // Each route's health from its backend service's load balancer health
+    // check, polled while any may still change. A route works only once its
+    // DNS record resolves, the certificate is active and its backend passes.
+    (function () {
+      const STATES = {
+        ready: ["Ready", "badge-success"],
+        starting: ["Starting", "badge-warning"],
+        unhealthy: ["Not responding", "badge-danger"],
+        unknown: ["Status unavailable", "badge-secondary"],
+      };
+      const help = document.getElementById("route-state-help");
+
+      // Returns whether anything may still change.
+      function render(data) {
+        const routes = data.routes || {};
+        const certificateActive = data.certificate === "ACTIVE";
+        let pending = !certificateActive;
+        let messages = [];
+        document.querySelectorAll(".route-state").forEach(function (badge) {
+          const host = badge.dataset.host;
+          const route = routes[host] || {state: "unknown"};
+          const state = STATES[route.state] ? route.state : "unknown";
+          let text = STATES[state][0];
+          if (route.total) text += " (" + route.healthy + "/" + route.total + ")";
+          badge.textContent = text;
+          badge.className = "badge route-state " + STATES[state][1];
+          const note = document.querySelector('.route-note[data-host="' + host + '"]');
+          note.textContent = certificateActive ? "" : "certificate not active";
+          if (state === "starting" || state === "unknown") pending = true;
+          if (state === "starting") {
+            messages.push("Starting: the health check has not passed yet while the app installs (desktops take up to 30 minutes after their host starts).");
+          } else if (state === "unhealthy") {
+            messages.push("Not responding: no endpoint passes the health check. Check the host's startup logs, and that its firewall admits Google's health-check ranges.");
+          }
+        });
+        if (!certificateActive) {
+          messages.unshift("Until the certificate is active, every route fails with a TLS error whatever its health.");
+        }
+        help.firstElementChild.textContent = [...new Set(messages)].join(" ");
+        help.style.display = messages.length ? "" : "none";
+        return pending;
+      }
+
+      function poll() {
+        $.ajax({
+          url: "{% url 'iap-gateway-states' object.id %}",
+          type: "GET",
+          dataType: "json",
+          success: function (data) { if (render(data)) setTimeout(poll, 15000); },
+          error: function () { setTimeout(poll, 30000); },
+        });
+      }
+      poll();
+    })();
+  </script>
+  {% endif %}
   {% else %}
   <p>None yet. For a desktop, turn on <i>Remote Desktops</i> in a cluster's settings.</p>
   {% endif %}

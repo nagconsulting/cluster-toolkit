@@ -487,6 +487,11 @@ class ClusterInfo:
             raise
 
     def _prepare_bootstrap_gcs(self):
+        # Forms and the API validate spackdir, but Model.save() does not and
+        # older rows are never revalidated, so check it again here.
+        error = utils.validate_spack_dir(self.cluster.spackdir)
+        if error:
+            raise ValueError(f"Cluster {self.cluster.id}: {error}")
         template_dir = (
             self.config["baseDir"]
             / "infrastructure_files"
@@ -855,28 +860,35 @@ class ClusterInfo:
             logger.error("Deploying cluster %s failed", self.cluster.id,
                          exc_info=err)
             if err.stdout:
-                logger.info("gcluster output:\n%s\n", err.stdout.decode("utf-8"))
+                logger.info("gcluster output:\n%s\n",
+                            err.stdout.decode("utf-8", errors="replace"))
             if err.stderr:
-                logger.info("stderr:\n%s\n", err.stderr.decode("utf-8"))
+                logger.info("stderr:\n%s\n",
+                            err.stderr.decode("utf-8", errors="replace"))
             raise
 
     def _destroy_cluster(self):
         controller_sa = None
+        never_deployed = self._never_deployed()
         try:
-            logger.info("Invoking gcluster destroy")
             self.cluster.status = "t"
             self.cluster.cloud_state = "dm"
             self.cluster.save()
 
-            # Its backend services cannot be deleted while the gateway's URL
-            # map still routes to them.
-            self._sync_iap_gateway(exclude_self=True)
+            if never_deployed:
+                logger.info("Cluster %s was never deployed; nothing for"
+                            " gcluster to destroy", self.cluster.id)
+            else:
+                # Its backend services cannot be deleted while the gateway's
+                # URL map still routes to them.
+                self._sync_iap_gateway(exclude_self=True)
 
-            utils.run_gcluster(
-                self.cluster_dir, "destroy", self._gcluster_deploy_dir(),
-                "--auto-approve",
-                credentials_file=self._get_credentials_file(),
-            )
+                logger.info("Invoking gcluster destroy")
+                utils.run_gcluster(
+                    self.cluster_dir, "destroy", self._gcluster_deploy_dir(),
+                    "--auto-approve",
+                    credentials_file=self._get_credentials_file(),
+                )
 
             # Dynamic compute nodes are created directly via the GCP API by
             # slurm-gcp at job-schedule time, so they are not in Terraform state
@@ -904,22 +916,45 @@ class ClusterInfo:
             self.cluster.status = "d"
             self.cluster.cloud_state = "xm"
             self.cluster.save()
-
-            c2.delete_cluster_subscription(self.cluster.id, controller_sa)
-            logger.info("gcluster destroy completed")
-
         except Exception as err:  # pylint: disable=broad-except
-            logger.error("Destroying cluster %s failed", self.cluster.id,
-                         exc_info=err)
-            output = getattr(err, "stdout", None)  # CalledProcessError's
-            if output:
-                logger.info("gcluster output:\n%s\n", output.decode("utf-8"))
             # Some resources may remain. "Error" offers Destroy again rather
             # than leaving the cluster stuck in "Terminating".
             self.cluster.status = "e"
             self.cluster.cloud_state = "um"
-            self.cluster.save()
+            self.cluster.save(update_fields=["status", "cloud_state"])
+            logger.error("Destroying cluster %s failed", self.cluster.id,
+                         exc_info=err)
+            if isinstance(err, subprocess.CalledProcessError) and err.stdout:
+                logger.info("gcluster output:\n%s\n",
+                            err.stdout.decode("utf-8", errors="replace"))
             raise
+
+        # The cluster is gone; its C2 subscription is only bookkeeping, so a
+        # failure to remove it must not mark the cluster failed again.
+        try:
+            c2.delete_cluster_subscription(self.cluster.id, controller_sa)
+        except Exception as err:  # pylint: disable=broad-except
+            logger.warning("Could not delete the C2 subscription of cluster"
+                           " %s: %s", self.cluster.id, err)
+        logger.info("gcluster destroy completed")
+
+    def _never_deployed(self):
+        """Whether a cluster that is "New" ("nm") never got as far as
+        `gcluster deploy`: start_cluster failed before or during `gcluster
+        create`, so there is no deployment folder and its gcluster.log
+        records no deploy. Without that log (a rebuilt server) there is no
+        telling, so it is not assumed."""
+        if self.cluster.cloud_state != "nm":
+            return False
+        deploy_dir = self._gcluster_deploy_dir()
+        if deploy_dir and (self.cluster_dir / deploy_dir).exists():
+            return False
+        try:
+            log = (self.cluster_dir / utils.GCLUSTER_LOG).read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        return "\n$ gcluster deploy " not in log
 
     def _sweep_orphaned_compute_nodes(self):
         """Delete any leftover compute instances still labelled for this cluster.

@@ -146,7 +146,7 @@ func (g *GKEOrchestrator) validateNAPReservation(job *orchestrator.JobDefinition
 	}
 
 	zone := res.Zone
-	if zone == "" && len(strings.Split(job.ClusterLocation, "-")) == 3 {
+	if zone == "" && shell.IsZone(job.ClusterLocation) {
 		zone = job.ClusterLocation
 	}
 
@@ -621,7 +621,7 @@ func getCanonicalWorkloadPolicyName(machineType, topology string) string {
 	// canonical policy and makes NAP create a new one.
 	shorthand := strings.ToLower(machineType)
 	var matches []string
-	for short, full := range config.AcceleratorShorthandMap {
+	for short, full := range config.GetMachineMappings().AcceleratorShorthandMap {
 		if strings.EqualFold(full, machineType) {
 			matches = append(matches, short)
 		}

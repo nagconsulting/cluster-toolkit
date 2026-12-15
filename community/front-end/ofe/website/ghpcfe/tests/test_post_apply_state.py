@@ -24,6 +24,7 @@ clusterinfo.py are loaded by path with their Django-dependent imports stubbed.
 """
 
 import importlib.util
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,7 @@ from unittest import mock
 import yaml
 
 OFE_DIR = Path(__file__).resolve().parents[3]
+GHPCFE = Path(__file__).resolve().parents[1]
 CLUSTER_MANAGER = OFE_DIR / "website" / "ghpcfe" / "cluster_manager"
 
 
@@ -731,6 +733,179 @@ class ClusterPostApplyTests(unittest.TestCase):
         self.assertEqual(info.cluster.status, "e")
         self.assertEqual(info.cluster.cloud_state, "um")
         info.cluster.save.assert_called()
+
+
+class ClusterGatewayTests(unittest.TestCase):
+    """A cluster's desktops are unrouted from the project's IAP gateway
+    before their backend services can be deleted, and routed once they
+    exist."""
+
+    def _info(self, tmp):
+        info = _cluster_info("m")
+        info.cluster_dir = Path(tmp)
+        info._deploy_cluster = mock.MagicMock()
+        info._sweep_orphaned_compute_nodes = mock.MagicMock()
+        return info
+
+    def test_reconfigure_unroutes_only_removed_desktops_then_routes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._info(tmp)
+            with mock.patch.object(clusterinfo, "iap_gateway") as gateway:
+                info.reconfigure_cluster()
+        self.assertEqual(gateway.sync_project.call_args_list, [
+            mock.call(info.cluster.project_id, exclude=None, only_remove=True),
+            mock.call(info.cluster.project_id),
+        ])
+
+    def test_destroy_unroutes_the_whole_cluster_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._info(tmp)
+            cluster = info.cluster  # stop_cluster reloads info.cluster
+            order = mock.MagicMock()
+            with mock.patch.object(clusterinfo, "iap_gateway") as gateway, \
+                    mock.patch.object(utils, "run_gcluster") as run_gcluster, \
+                    mock.patch.object(clusterinfo, "c2"), \
+                    mock.patch.object(clusterinfo, "ContainerRegistry"), \
+                    mock.patch.object(clusterinfo, "Cluster"):
+                order.attach_mock(gateway.sync_project, "sync_project")
+                order.attach_mock(run_gcluster, "run_gcluster")
+                info.stop_cluster()
+        self.assertEqual([c[0] for c in order.mock_calls],
+                         ["sync_project", "run_gcluster"])
+        self.assertEqual(order.mock_calls[0], mock.call.sync_project(
+            cluster.project_id, exclude=cluster, only_remove=True))
+
+    def test_gateway_still_routing_stops_the_destroy_and_says_why(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._info(tmp)
+            with mock.patch.object(clusterinfo, "iap_gateway") as gateway, \
+                    mock.patch.object(utils, "run_gcluster") as run_gcluster:
+                gateway.sync_project.side_effect = RuntimeError(
+                    "gateway is deployment failed; deploy it again")
+                with self.assertRaises(RuntimeError):
+                    info.stop_cluster()
+            log = (Path(tmp) / utils.GCLUSTER_LOG).read_text()
+        run_gcluster.assert_not_called()
+        self.assertIn("OFE: Could not stop the IAP gateway routing", log)
+        self.assertIn("deploy it again", log)
+        self.assertEqual((info.cluster.status, info.cluster.cloud_state),
+                         ("e", "um"))
+
+    def test_routing_failure_after_deploy_leaves_the_cluster_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._info(tmp)
+            with mock.patch.object(clusterinfo, "iap_gateway") as gateway, \
+                    mock.patch.object(clusterinfo, "c2"):
+                gateway.sync_project.side_effect = RuntimeError("lb failed")
+                info.start_cluster(None)
+        self.assertNotEqual(info.cluster.status, "e")
+
+
+class OfeAccessTests(unittest.TestCase):
+    """Node accounts can read their bootstrap scripts from the front end's
+    bucket, and the controller use C2, from the moment they boot: granted
+    in the blueprint, not after deploy (a node booting during the deploy
+    would get 403)."""
+
+    SERVER = {"gcp_project": "ofe-proj", "gcs_bucket": "ofe-bucket",
+              "c2_topic": "ofe"}
+
+    def _info(self, project):
+        info = object.__new__(clusterinfo.ClusterInfo)
+        info.cluster = mock.MagicMock(project_id=project, id=4)
+        info.config = {"server": dict(self.SERVER)}
+        return info
+
+    def _settings(self, info, role):
+        with mock.patch.object(clusterinfo, "c2") as c2:
+            c2.get_topic_path.return_value = "projects/ofe-proj/topics/ofe"
+            c2.get_cluster_subscription_path.return_value = (
+                "projects/ofe-proj/subscriptions/ofe-cluster_4")
+            text = info._ofe_access_yaml(role)
+        self.assertTrue(all(line.startswith("      ")
+                            for line in text.splitlines()))
+        return yaml.safe_load(text) if text else None
+
+    def test_every_role_reads_the_bucket_and_only_the_controller_uses_c2(self):
+        info = self._info("ofe-proj")
+        bucket = {"ofe_bucket": {"bucket": "ofe-bucket",
+                                 "role": "roles/storage.objectAdmin"}}
+        for role in ("compute", "login"):
+            with self.subTest(role=role):
+                self.assertEqual(self._settings(info, role),
+                                 {"bucket_bindings": bucket})
+        controller = self._settings(info, "controller")
+        self.assertEqual(controller["bucket_bindings"], bucket)
+        self.assertEqual(controller["pubsub_topic_bindings"], {"ofe_c2": {
+            "project": "ofe-proj", "topic": "projects/ofe-proj/topics/ofe",
+            "role": "roles/pubsub.publisher"}})
+        self.assertEqual(controller["pubsub_subscription_bindings"], {"ofe_c2": {
+            "project": "ofe-proj",
+            "subscription": "projects/ofe-proj/subscriptions/ofe-cluster_4",
+            "role": "roles/pubsub.subscriber"}})
+
+    def test_granted_in_the_blueprint_so_not_after_deploy(self):
+        info = self._info("ofe-proj")
+        with mock.patch.object(clusterinfo, "cloud_info") as cloud_info, \
+                mock.patch.object(clusterinfo, "c2") as c2:
+            info._apply_service_account_permissions({"controller": "a@x"})
+        cloud_info.gcs_apply_bucket_acl.assert_not_called()
+        c2.add_cluster_subscription_service_account.assert_not_called()
+
+    def test_another_project_is_granted_after_deploy(self):
+        # The cluster's credential cannot grant on the front end's project.
+        info = self._info("other-proj")
+        self.assertIsNone(self._settings(info, "controller"))
+        with mock.patch.object(clusterinfo, "cloud_info") as cloud_info, \
+                mock.patch.object(clusterinfo, "c2") as c2:
+            info._apply_service_account_permissions(
+                {"controller": "c@x", "login": "l@x", "compute": "m@x"})
+        self.assertEqual(cloud_info.gcs_apply_bucket_acl.call_count, 3)
+        c2.add_cluster_subscription_service_account.assert_called_once_with(
+            4, "c@x")
+
+    def test_the_template_places_each_roles_grants(self):
+        text = (GHPCFE / "templates" / "blueprint"
+                / "cluster_config.yaml.j2").read_text()
+        for role, module in (("compute", "cmp_profile"),
+                             ("login", "lgn_profile"),
+                             ("controller", "ctl_profile")):
+            with self.subTest(role=role):
+                block = text.split(f"  - id: {module}\n")[1].split("  - id: ")[0]
+                self.assertIn(f"{{{{ {role}_ofe_access_yaml | safe }}}}", block)
+
+
+class CredentialsFileTests(unittest.TestCase):
+    """Every resource's cloud_credentials is written by one helper, readable
+    by the OFE user only."""
+
+    def test_new_and_existing_files_are_owner_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cloud_credentials"
+            utils.write_credentials_file(path, '{"a": 1}')
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.read_text(), '{"a": 1}\n')
+            path.chmod(0o644)
+            utils.write_credentials_file(path, '{"b": 2}\n')
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.read_text(), '{"b": 2}\n')
+
+    def test_every_writer_uses_the_helper(self):
+        for name in ("vpc.py", "filesystem.py", "clusterinfo.py", "image.py",
+                     "iap_gateway.py"):
+            with self.subTest(module=name):
+                text = (CLUSTER_MANAGER / name).read_text()
+                self.assertIn("utils.write_credentials_file(", text)
+                self.assertIsNone(
+                    re.search(r"\.write(_text)?\([^)]*\.detail", text))
+
+    def test_note_in_log_appends_an_ofe_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "missing"
+            utils.note_in_log(base, "first")
+            utils.note_in_log(base, "second")
+            self.assertEqual((base / utils.GCLUSTER_LOG).read_text(),
+                             "\nOFE: first\n\nOFE: second\n")
 
 
 class ImageCloudStateTests(unittest.TestCase):

@@ -278,28 +278,6 @@ class BlueprintBackendTests(unittest.TestCase):
         self.assertEqual(image_text.count('"kind": "packer"'), 1)
 
 
-class IAPGatewayBackendTests(unittest.TestCase):
-    """The gateway's blueprint has two Terraform groups, each deployed on its
-    own (`gcluster deploy --only`), so each needs its own state object."""
-
-    TEMPLATE = (
-        OFE_DIR / "website" / "ghpcfe" / "templates" / "blueprint"
-        / "iap_gateway.yaml.j2"
-    )
-
-    def test_each_group_has_its_own_prefix(self):
-        text = self.TEMPLATE.read_text()
-        self.assertNotIn("terraform_backend_defaults:", text)
-        groups = text.split("- group: ")[1:]
-        self.assertEqual([g.split()[0] for g in groups], ["certificate", "lb"])
-        for group in groups:
-            name = group.split()[0]
-            with self.subTest(group=name):
-                self.assertIn("terraform_backend:", group)
-                self.assertIn("bucket: {{ state_bucket }}", group)
-                self.assertIn(f"prefix: {{{{ state_prefix }}}}/{name}", group)
-
-
 class NoLocalStateTests(unittest.TestCase):
     """State is in the bucket; nothing reads a local terraform.tfstate."""
 

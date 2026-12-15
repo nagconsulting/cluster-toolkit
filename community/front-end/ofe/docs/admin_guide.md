@@ -424,8 +424,12 @@ instead of broad project roles: the controller gets only the Compute Engine
 permissions Slurm needs to manage nodes and can attach only the compute
 account to them; every account gets logging and monitoring, and the
 controller and compute accounts read access to the cluster's Artifact
-Registry repositories. TKFE grants them access to its own bucket and the
-controller access to the command-and-control topic after deploy. Each profile
+Registry repositories. The cluster's blueprint also grants them access to
+TKFE's bucket, which holds their bootstrap scripts, and the controller access
+to the command-and-control topic and its subscription; the nodes only boot
+once those grants have propagated. That needs the cluster in TKFE's own
+project; for a cluster in another project TKFE grants the same access itself
+after deploy, which nodes that boot first may not have yet. Each profile
 creates a custom IAM role, so the cluster's credential needs *Role
 Administrator* (`roles/iam.roleAdmin`); registering a credential without it
 shows a warning.
@@ -452,9 +456,17 @@ resolve.
 The gateway is a Cluster Toolkit deployment of its own, with two groups,
 each deployed with `gcluster deploy --only`. The certificate group is created
 once. The load balancer group's routes are rendered from the apps that have
-one each time an app is deployed, reconfigured or destroyed, and the group is
-destroyed while no app has a route. Its `gcluster` log is linked from the
-*IAP Gateways* page. The credential's service account needs
+one, and deployed when an app's deploy, reconfigure or destroy changes them;
+the group is destroyed while no app has a route. A reconfigure stops routing
+to the desktops it removes before deploying the cluster, and routes to those
+it adds after; desktops it keeps stay reachable throughout. Its `gcluster`
+log is linked from the *IAP Gateways* page.
+
+A cluster's desktops cannot be deleted while the gateway still routes to
+them. If the gateway's last deploy failed, destroying such a cluster (or
+reconfiguring it to remove a desktop) fails with a message in the cluster's
+log: deploy the gateway again from its page, which brings its routes up to
+date, then retry. The credential's service account needs
 `roles/certificatemanager.editor` and `roles/iap.admin`, which
 `script/service_account.sh` grants. A gateway can only be destroyed once no
 app in its project is published through it, and deleted once destroyed (or

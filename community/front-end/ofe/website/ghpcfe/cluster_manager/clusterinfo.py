@@ -26,6 +26,7 @@ import logging
 import subprocess
 import re
 
+import yaml
 from allauth.socialaccount.models import SocialAccount
 from django.template import engines as template_engines
 from django.utils import timezone
@@ -107,7 +108,7 @@ class ClusterInfo:
             self.update()
             self._run_ghpc()
             self._deploy_cluster()
-            self._sync_iap_gateway()
+            self._route_iap_gateway()
 
             # The cluster is now "initialising" until its controller reports
             # ready, which it does once, when its C2 daemon starts. If the
@@ -130,12 +131,13 @@ class ClusterInfo:
         try:
             # Desktops may be added or removed. The gateway cannot route to a
             # backend service before it exists, and one it routes to cannot be
-            # deleted, so stop routing to this cluster across the deploy.
-            self._sync_iap_gateway(exclude_self=True)
+            # deleted: stop routing to removed desktops before the deploy,
+            # and start routing to added ones after it.
+            self._unroute_iap_gateway(whole_cluster=False)
             self.update()
             self._run_ghpc()
             self._deploy_cluster()
-            self._sync_iap_gateway()
+            self._route_iap_gateway()
             self.cluster.status = "r"
             self.cluster.cloud_state = "m"
             self.cluster.save()
@@ -165,12 +167,10 @@ class ClusterInfo:
         return self.cluster_dir / "cloud_credentials"
 
     def _set_credentials(self, creds=None):
-        credfile = self._get_credentials_file()
         if not creds:
             # pull from DB
             creds = self.cluster.cloud_credential.detail
-        with credfile.open("w") as fp:
-            fp.write(creds)
+        utils.write_credentials_file(self._get_credentials_file(), creds)
 
         # Create SSH Keys
         self._create_ssh_key(self.cluster_dir)
@@ -321,15 +321,32 @@ class ClusterInfo:
         use_lines = [f"{indent}- {item}" for item in use_list]
         return "\n".join(use_lines)
 
-    def _sync_iap_gateway(self, exclude_self=False):
-        """Route the project's IAP gateway to this cluster's desktops, or
-        stop routing to them."""
+    def _unroute_iap_gateway(self, whole_cluster):
+        """Stop the project's IAP gateway routing to this cluster's desktops
+        that are about to be deleted: all of them (whole_cluster), or those
+        its settings no longer have. Routes to desktops it keeps stay, so
+        they stay reachable, and are not deployed again.
+
+        Must succeed: what follows deletes backend services, which fails
+        while the gateway still routes to them."""
+        try:
+            iap_gateway.sync_project(
+                self.cluster.project_id,
+                exclude=self.cluster if whole_cluster else None,
+                only_remove=True,
+            )
+        except Exception as err:
+            utils.note_in_log(
+                self.cluster_dir,
+                f"Could not stop the IAP gateway routing to this cluster's "
+                f"desktops, so they cannot be deleted: {err} (see the IAP "
+                f"gateway's page)",
+            )
+            raise
+
+    def _route_iap_gateway(self):
+        """Route the project's IAP gateway to this cluster's desktops."""
         project_id = self.cluster.project_id
-        if exclude_self:
-            # Must succeed: what follows deletes backend services, which fails
-            # while the gateway still routes to them.
-            iap_gateway.sync_project(project_id, exclude=self.cluster)
-            return
         try:
             if not iap_gateway.sync_project(project_id) and self.cluster.desktop_targets():
                 logger.warning(
@@ -411,8 +428,11 @@ class ClusterInfo:
             "viz_uses": "",
             "login_indexes": range(self.cluster.num_login_nodes),
             # IAP admits these to the gateway; OS Login on the hosts still
-            # decides who gets a desktop.
-            "iap_members": sorted(f"user:{email}" for email in google_emails if email),
+            # decides who gets a desktop. A JSON list is YAML, quoted
+            # whatever the addresses hold.
+            "iap_members_json": json.dumps(
+                sorted(f"user:{email}" for email in google_emails if email)
+            ),
         }
         if "viz" in targets:
             viz_filesystems_yaml, viz_refs = self._prepare_viz_filesystems(
@@ -451,6 +471,9 @@ class ClusterInfo:
                 "login_uses": self._yaml_refs_to_uses(filesystems_refs, indent_level=2),
                 "uses_placement": self._uses_placement(),
                 "registry_bindings_yaml": self._registry_bindings_yaml(),
+                "compute_ofe_access_yaml": self._ofe_access_yaml("compute"),
+                "login_ofe_access_yaml": self._ofe_access_yaml("login"),
+                "controller_ofe_access_yaml": self._ofe_access_yaml("controller"),
                 "desktops_yaml": desktops_yaml,
                 "desktop_backends_yaml": desktop_backends_yaml,
                 "login_desktop": desktop_context["login_desktop"],
@@ -654,10 +677,54 @@ class ClusterInfo:
                       "          role: roles/artifactregistry.reader"]
         return "\n".join(lines) + "\n"
 
+    def _ofe_access_in_blueprint(self):
+        """Whether the cluster's blueprint grants its node accounts access
+        to the front end's bucket and command-and-control (_ofe_access_yaml).
+        Only in the front end's own project: the cluster's credential cannot
+        grant on another project's bucket or topic, so there the front end
+        grants access after deploy instead
+        (_apply_service_account_permissions), which a node that boots first
+        does not yet have."""
+        return self.cluster.project_id == self.config["server"]["gcp_project"]
+
+    def _ofe_access_yaml(self, role):
+        """A node role's service-account-profiles settings granting what
+        its startup and the C2 daemon need from the front end: the bucket
+        holding its bootstrap scripts (and job logs) and, for the
+        controller, publishing C2 responses and its C2 subscription.
+
+        Granted in the blueprint, the module's service_account_email output
+        is only available, and so the nodes only boot, once the grants have
+        propagated; Terraform removes them when the cluster is destroyed."""
+        if not self._ofe_access_in_blueprint():
+            return ""
+        server = self.config["server"]
+        settings = {"bucket_bindings": {"ofe_bucket": {
+            "bucket": server["gcs_bucket"],
+            "role": "roles/storage.objectAdmin",
+        }}}
+        if role == "controller":
+            settings["pubsub_topic_bindings"] = {"ofe_c2": {
+                "project": server["gcp_project"],
+                "topic": c2.get_topic_path(),
+                "role": "roles/pubsub.publisher",
+            }}
+            settings["pubsub_subscription_bindings"] = {"ofe_c2": {
+                "project": server["gcp_project"],
+                "subscription": c2.get_cluster_subscription_path(
+                    self.cluster.id),
+                "role": "roles/pubsub.subscriber",
+            }}
+        text = yaml.safe_dump(settings, sort_keys=False)
+        return "".join(f"      {line}\n" for line in text.splitlines())
+
     def _apply_service_account_permissions(self, service_accounts):
+        """Access to the front end's bucket and command-and-control, for a
+        cluster in another project (see _ofe_access_in_blueprint)."""
+        if self._ofe_access_in_blueprint():
+            return
         # Need to give permission for all instances to download startup scripts
         # Need to give ability to upload job log files to bucket
-        # TODO:  Figure out who exactly will do this.  For now, grant to all.
         all_sas = set(service_accounts.values())
         bucket = self.config["server"]["gcs_bucket"]
         for sa in all_sas:
@@ -881,7 +948,7 @@ class ClusterInfo:
             else:
                 # Its backend services cannot be deleted while the gateway's
                 # URL map still routes to them.
-                self._sync_iap_gateway(exclude_self=True)
+                self._unroute_iap_gateway(whole_cluster=True)
 
                 logger.info("Invoking gcluster destroy")
                 utils.run_gcluster(

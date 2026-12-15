@@ -17,6 +17,21 @@ locals {
   labels = merge(var.labels, { ghpc_module = "novnc-desktop", ghpc_role = "remote-desktop" })
 }
 
+locals {
+  # Grant a custom VM service account read access to the runners' staging
+  # bucket, normalised as vm-instance does for its own startup-script bucket.
+  # The default Compute Engine service account needs no grant.
+  startup_script_sa_email = trimspace(trimprefix(
+    var.service_account_email == null ? "" : trimspace(var.service_account_email),
+    "serviceAccount:"
+  ))
+  startup_script_bucket_viewers = (
+    local.startup_script_sa_email != "" && lower(local.startup_script_sa_email) != "default"
+    ? ["serviceAccount:${local.startup_script_sa_email}"]
+    : []
+  )
+}
+
 module "novnc_runtime" {
   source = "../novnc-runtime"
 
@@ -85,7 +100,6 @@ module "client_startup_script" {
 
   runners = module.novnc_runtime.startup_runners
 
-  # The VM downloads its runners from this module's staging bucket; an
-  # account other than the default Compute Engine one needs read access.
-  bucket_viewers = var.service_account_email == null ? [] : ["serviceAccount:${var.service_account_email}"]
+  # The VM downloads its runners from this module's staging bucket.
+  bucket_viewers = local.startup_script_bucket_viewers
 }

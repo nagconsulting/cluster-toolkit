@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The IAP gateway: its two gcluster groups are deployed and
-destroyed in the right order, and its views follow the front end's access
-conventions.
+destroyed in the right order, only when its routes change, and never leave
+a cluster's backend services routed while they are deleted; its views
+follow the front end's access conventions.
 
 Like test_post_apply_state.py, these tests import no Django:
 iap_gateway.py is loaded by path with its Django-dependent imports stubbed.
@@ -52,7 +53,7 @@ def _package(name):
     return package
 
 
-def _load_iap_gateway(utils, engines):
+def _load_iap_gateway(utils):
     manager = _package("ofe_stub.cluster_manager")
     manager.utils = utils
     manager.cloud_info = mock.MagicMock()
@@ -64,7 +65,6 @@ def _load_iap_gateway(utils, engines):
         "ofe_stub.models": _module("ofe_stub.models", Cluster=mock.MagicMock(),
                                    IAPGateway=mock.MagicMock()),
         "django": _package("django"),
-        "django.template": _module("django.template", engines=engines),
         "django.urls": _module("django.urls", reverse=mock.MagicMock()),
         "website": _package("website"),
         "website.settings": _module("website.settings", SITE_NAME="test-site"),
@@ -86,7 +86,8 @@ class _Gateway:
     def __init__(self, **fields):
         self.id = 3
         self.status = "n"
-        self.load_balancer_deployed = False
+        self.cloud_state = "nm"
+        self.deployed_routes = []
         self.certificate_dns_record = ""
         self.domain = "d.example.com"
         self.address = "203.0.113.10"
@@ -102,6 +103,13 @@ class _Gateway:
         self.saved.append(tuple(update_fields or ()))
         if "status" in (update_fields or ()):
             self.statuses.append(self.status)
+
+    def refresh_from_db(self):
+        pass
+
+    def get_status_display(self):
+        return {"r": "Ready", "e": "Deployment failed"}.get(self.status,
+                                                            self.status)
 
     def hostname(self, name):
         return f"{name}.{self.domain}"
@@ -128,11 +136,7 @@ class LifecycleTests(unittest.TestCase):
                 "dns_records_gateway_certificate": {"value": [CERT_RECORD]}
             }
         }
-        self.engines = mock.MagicMock()
-        self.engines["django"].get_template.return_value.render.return_value = (
-            "blueprint_name: x\n"
-        )
-        self.module = _load_iap_gateway(self.utils, self.engines)
+        self.module = _load_iap_gateway(self.utils)
 
     def _info(self, routes=(), **fields):
         gateway = _Gateway(**fields)
@@ -150,6 +154,35 @@ class LifecycleTests(unittest.TestCase):
     ROUTE = {"host": "c1-login.d.example.com",
              "backend_service": "projects/proj/global/backendServices/c1-login-desktop"}
 
+    OTHER = {"host": "c2-viz.d.example.com",
+             "backend_service": "projects/proj/global/backendServices/c2-viz-desktop"}
+
+    def _rendered_routes(self):
+        """The load balancer routes of each blueprint written, in order."""
+        return [
+            [r["host"] for r in blueprint["deployment_groups"][1]["modules"][0]
+             ["settings"]["routes"]]
+            for blueprint in self.rendered
+        ]
+
+    def setUp_render_capture(self):
+        self.rendered = []
+        real_blueprint = self.module.blueprint
+
+        def capture(gateway, routes):
+            result = real_blueprint(gateway, routes)
+            self.rendered.append(result)
+            return result
+        patcher = mock.patch.object(self.module, "blueprint", side_effect=capture)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _fail(self, failing_command):
+        def run(_dir, command, *args, **_kwargs):
+            if command == failing_command:
+                raise subprocess.CalledProcessError(1, "gcluster", output=b"boom")
+        self.utils.run_gcluster.side_effect = run
+
     def test_deploy_creates_the_certificate_then_routes_apps(self):
         info, gateway = self._info(routes=[self.ROUTE])
         info.deploy()
@@ -160,7 +193,8 @@ class LifecycleTests(unittest.TestCase):
             ("deploy", DEPLOYMENT, "--only", "lb", "--auto-approve"),
         ])
         self.assertEqual(gateway.status, "r")
-        self.assertTrue(gateway.load_balancer_deployed)
+        self.assertEqual(gateway.cloud_state, "m")
+        self.assertEqual(gateway.deployed_routes, [self.ROUTE])
         self.assertEqual(json.loads(gateway.certificate_dns_record), CERT_RECORD)
         # Read from the certificate group's state, as the credential.
         state_dir, env = self.utils.get_terraform_state.call_args.args
@@ -168,28 +202,86 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(env["GOOGLE_APPLICATION_CREDENTIALS"].endswith(
             "cloud_credentials"))
 
-    def test_sync_without_routes_destroys_a_deployed_load_balancer(self):
-        info, gateway = self._info(status="r", load_balancer_deployed=True)
+    def test_failed_certificate_deploy_may_have_created_it(self):
+        info, gateway = self._info()
+        self._fail("deploy")
+        with self.assertRaises(subprocess.CalledProcessError):
+            info.deploy()
+        self.assertEqual((gateway.status, gateway.cloud_state), ("e", "um"))
+
+    def test_failed_render_created_nothing(self):
+        info, gateway = self._info()
+        self._fail("create")
+        with self.assertRaises(subprocess.CalledProcessError):
+            info.deploy()
+        self.assertEqual((gateway.status, gateway.cloud_state), ("e", "nm"))
+
+    def test_sync_with_unchanged_routes_runs_nothing(self):
+        info, gateway = self._info(routes=[self.ROUTE], status="r",
+                                   deployed_routes=[self.ROUTE])
+        self.assertTrue(info.sync())
+        self.assertEqual(self._gcluster_calls(), [])
+        self.assertEqual(gateway.statuses, [])
+
+    def test_sync_without_routes_destroys_the_load_balancer_as_deployed(self):
+        self.setUp_render_capture()
+        info, gateway = self._info(status="r", deployed_routes=[self.ROUTE])
         info.sync()
         self.assertEqual(self._gcluster_calls(), [
+            ("create", "gateway.yaml", "-w"),
             ("destroy", DEPLOYMENT, "--only", "lb", "--auto-approve"),
         ])
-        self.assertFalse(gateway.load_balancer_deployed)
+        # Rendered with the routes it has: a URL map with none is invalid.
+        self.assertEqual(self._rendered_routes(), [[self.ROUTE["host"]]])
+        self.assertEqual(gateway.deployed_routes, [])
         self.assertEqual(gateway.status, "r")
 
-    def test_failed_load_balancer_deploy_still_counts_as_deployed(self):
-        # A failed deploy may have created resources: a later sync or
-        # destroy must still try to remove them.
-        info, gateway = self._info(routes=[self.ROUTE], status="r")
-
-        def run(_dir, command, *args, **_kwargs):
-            if command == "deploy":
-                raise subprocess.CalledProcessError(1, "gcluster", output=b"boom")
-        self.utils.run_gcluster.side_effect = run
+    def test_failed_load_balancer_deploy_keeps_both_sets_of_routes(self):
+        # A failed deploy may leave either set: a later sync or destroy must
+        # still treat both as routed.
+        info, gateway = self._info(routes=[self.ROUTE], status="r",
+                                   deployed_routes=[self.OTHER])
+        self._fail("deploy")
         with self.assertRaises(subprocess.CalledProcessError):
             info.sync()
-        self.assertTrue(gateway.load_balancer_deployed)
+        self.assertEqual(gateway.deployed_routes, [self.OTHER, self.ROUTE])
         self.assertEqual(gateway.status, "e")
+
+    def test_only_remove_adds_no_route(self):
+        # Before an app's deploy: routes to its new backend services wait
+        # until they exist; those it drops go now.
+        self.setUp_render_capture()
+        info, gateway = self._info(routes=[self.ROUTE, self.OTHER], status="r",
+                                   deployed_routes=[self.ROUTE])
+        self.assertTrue(info.sync(only_remove=True))
+        self.assertEqual(self._gcluster_calls(), [])
+
+        info, gateway = self._info(routes=[self.OTHER], status="r",
+                                   deployed_routes=[self.ROUTE])
+        info.sync(only_remove=True)
+        self.assertEqual(self._gcluster_calls()[-1],
+                         ("destroy", DEPLOYMENT, "--only", "lb", "--auto-approve"))
+        self.assertEqual(gateway.deployed_routes, [])
+
+    def test_failed_gateway_still_routing_refuses_to_unroute(self):
+        info, gateway = self._info(status="e", deployed_routes=[self.ROUTE])
+        with self.assertRaises(self.module.GatewayNotReady) as raised:
+            info.sync(only_remove=True)
+        self.assertIn(self.ROUTE["host"], str(raised.exception))
+        self.assertIn("Deploy the gateway again", str(raised.exception))
+        self.assertEqual(self._gcluster_calls(), [])
+        self.assertEqual(gateway.status, "e")
+
+    def test_failed_gateway_not_routing_lets_the_app_go(self):
+        info, gateway = self._info(status="e", deployed_routes=[self.OTHER],
+                                   routes=[self.OTHER])
+        self.assertFalse(info.sync(only_remove=True))
+        self.assertEqual(self._gcluster_calls(), [])
+
+    def test_failed_gateway_adds_no_route(self):
+        info, gateway = self._info(status="e", routes=[self.ROUTE])
+        self.assertFalse(info.sync())
+        self.assertEqual(self._gcluster_calls(), [])
 
     def test_destroy_refuses_while_apps_are_routed(self):
         info, gateway = self._info(routes=[self.ROUTE], status="r")
@@ -198,20 +290,96 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self._gcluster_calls(), [])
         self.assertEqual(gateway.status, "r")
 
-    def test_destroy_removes_the_load_balancer_then_the_certificate(self):
+    def test_destroy_renders_the_deployed_routes_then_removes_both(self):
+        # Rendered from the database, so it works without the deployment
+        # folder (a rebuilt server) and with routes the URL map accepts.
+        self.setUp_render_capture()
         info, gateway = self._info(
-            status="r", load_balancer_deployed=True,
+            status="e", cloud_state="m", deployed_routes=[self.ROUTE],
             certificate_dns_record=json.dumps(CERT_RECORD),
         )
-        (info.gateway_dir / DEPLOYMENT).mkdir(parents=True)
         info.destroy()
         self.assertEqual(self._gcluster_calls(), [
+            ("create", "gateway.yaml", "-w"),
             ("destroy", DEPLOYMENT, "--only", "lb", "--auto-approve"),
             ("destroy", DEPLOYMENT, "--only", "certificate", "--auto-approve"),
         ])
-        self.assertEqual(gateway.status, "d")
+        self.assertEqual(self._rendered_routes(), [[self.ROUTE["host"]]])
+        self.assertEqual((gateway.status, gateway.cloud_state), ("d", "xm"))
+        self.assertEqual(gateway.deployed_routes, [])
         self.assertEqual(gateway.certificate_dns_record, "")
         self.assertIn(("certificate_dns_record",), gateway.saved)
+
+    def test_destroy_without_load_balancer_removes_the_certificate(self):
+        info, gateway = self._info(status="r", cloud_state="m")
+        info.destroy()
+        self.assertEqual(self._gcluster_calls(), [
+            ("create", "gateway.yaml", "-w"),
+            ("destroy", DEPLOYMENT, "--only", "certificate", "--auto-approve"),
+        ])
+
+    def test_failed_destroy_offers_destroy_again(self):
+        info, gateway = self._info(status="r", cloud_state="m")
+        self._fail("destroy")
+        with self.assertRaises(subprocess.CalledProcessError):
+            info.destroy()
+        self.assertEqual((gateway.status, gateway.cloud_state), ("e", "um"))
+
+    def test_credentials_are_written_owner_only_by_utils(self):
+        info, gateway = self._info(status="r", cloud_state="m")
+        info.destroy()
+        path, detail = self.utils.write_credentials_file.call_args.args
+        self.assertEqual(path.name, "cloud_credentials")
+        self.assertEqual(detail, gateway.cloud_credential.detail)
+
+
+class BlueprintTests(unittest.TestCase):
+    """The blueprint OFE writes: two Terraform groups, each deployed on its
+    own (`gcluster deploy --only`), so each with its own state object."""
+
+    def setUp(self):
+        utils = mock.MagicMock()
+        utils.get_terraform_state_bucket.return_value = "state-bucket"
+        utils.terraform_state_prefix.return_value = "ns/iap_gateways/gateway_3"
+        self.module = _load_iap_gateway(utils)
+        self.utils = utils
+
+    def test_each_group_has_its_own_prefix(self):
+        bp = self.module.blueprint(_Gateway(), [])
+        self.assertNotIn("terraform_backend_defaults", bp)
+        self.assertEqual([g["group"] for g in bp["deployment_groups"]],
+                         ["certificate", "lb"])
+        for group in bp["deployment_groups"]:
+            with self.subTest(group=group["group"]):
+                self.assertEqual(group["terraform_backend"], {
+                    "type": "gcs",
+                    "configuration": {
+                        "bucket": "state-bucket",
+                        "prefix": f"ns/iap_gateways/gateway_3/{group['group']}",
+                    },
+                })
+        self.utils.terraform_state_prefix.assert_called_with("iap_gateway", 3)
+
+    def test_settings_come_from_the_record_and_routes(self):
+        route = {"host": "c1-login.d.example.com",
+                 "backend_service": "projects/proj/global/backendServices/x",
+                 "title": "shown on the page only"}
+        bp = self.module.blueprint(_Gateway(), [route])
+        self.assertEqual(bp["vars"]["project_id"], "proj")
+        cert = bp["deployment_groups"][0]["modules"][0]["settings"]
+        self.assertEqual(cert, {"name": DEPLOYMENT, "domains": ["*.d.example.com"]})
+        lb = bp["deployment_groups"][1]["modules"][0]["settings"]
+        self.assertEqual(lb["address"], "203.0.113.10")
+        self.assertEqual(lb["certificate_map"],
+                         f"projects/proj/locations/global/certificateMaps/{DEPLOYMENT}")
+        self.assertEqual(lb["routes"], [{"host": route["host"],
+                                         "backend_service": route["backend_service"]}])
+
+    def test_serialises_as_yaml(self):
+        import yaml  # pylint: disable=import-outside-toplevel
+        bp = self.module.blueprint(_Gateway(), [])
+        self.assertEqual(yaml.safe_load(yaml.safe_dump(bp)), bp)
+
 
 class RoutesAndDnsTests(unittest.TestCase):
     """Routes come from every source in ROUTE_SOURCES; DNS is checked as
@@ -220,7 +388,7 @@ class RoutesAndDnsTests(unittest.TestCase):
     def setUp(self):
         utils = mock.MagicMock()
         utils.load_config.return_value = {"baseDir": Path("/nonexistent")}
-        self.module = _load_iap_gateway(utils, mock.MagicMock())
+        self.module = _load_iap_gateway(utils)
         self.gateway = _Gateway(status="r")
 
     def _route(self, name, resource):
@@ -315,7 +483,7 @@ class DesktopStateTests(unittest.TestCase):
     VM = "https://www.googleapis.com/compute/v1/projects/proj/zones/z/instances/vm"
 
     def setUp(self):
-        self.module = _load_iap_gateway(mock.MagicMock(), mock.MagicMock())
+        self.module = _load_iap_gateway(mock.MagicMock())
         self.cloud = self.module.cloud_info
         self.cloud.get_instance_last_start.return_value = None
 
@@ -371,7 +539,7 @@ class RouteStateTests(unittest.TestCase):
     def setUp(self):
         utils = mock.MagicMock()
         utils.load_config.return_value = {"baseDir": Path("/nonexistent")}
-        self.module = _load_iap_gateway(utils, mock.MagicMock())
+        self.module = _load_iap_gateway(utils)
         self.cloud = self.module.cloud_info
         self.cloud.get_instance_last_start.return_value = (
             self.module.datetime.now(self.module.timezone.utc).isoformat())

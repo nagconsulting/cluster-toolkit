@@ -853,10 +853,8 @@ class IAPGatewayForm(forms.ModelForm):
         credential = cleaned_data.get("cloud_credential")
         if credential:
             project_id = json.loads(credential.detail).get("project_id")
-            existing = IAPGateway.objects.exclude(status="d").exclude(
-                pk=self.instance.pk
-            )
-            if any(gateway.project_id == project_id for gateway in existing):
+            existing = IAPGateway.in_project(project_id)
+            if existing and existing.pk != self.instance.pk:
                 raise ValidationError(
                     f"Project {project_id} already has an IAP gateway."
                 )

@@ -24,9 +24,8 @@ limitations under the License.
       endpoints:
 {% for index in login_indexes %}      - instance: $(slurm_controller.slurm_login_instances[{{ index }}].name)
         ip_address: $(slurm_controller.slurm_login_instances[{{ index }}].network_interface[0].network_ip)
-{% endfor %}      iap_members:{% if not iap_members %} []{% endif %}
-{% for member in iap_members %}      - {{ member }}
-{% endfor %}{% endif %}
+{% endfor %}      iap_members: {{ iap_members_json|safe }}
+{% endif %}
 {% if viz_desktop %}
   - id: viz_desktop_backend
     source: community/modules/network/iap-backend-service
@@ -36,6 +35,5 @@ limitations under the License.
       name: {{ viz_backend }}
       port: $(viz_desktop.iap_listen_port)
       endpoints: $(viz_desktop.network_endpoints)
-      iap_members:{% if not iap_members %} []{% endif %}
-{% for member in iap_members %}      - {{ member }}
-{% endfor %}{% endif %}
+      iap_members: {{ iap_members_json|safe }}
+{% endif %}

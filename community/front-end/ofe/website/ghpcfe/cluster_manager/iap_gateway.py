@@ -19,15 +19,16 @@ web apps.
 The gateway is a Cluster Toolkit deployment with two groups, each deployed
 with `gcluster deploy --only`. "certificate" holds the wildcard certificate
 and is created once. "lb" holds the load balancer, whose URL map is rendered
-from ROUTE_SOURCES on every sync, so the routes never drift from what OFE
-knows about. A URL map needs a backend service, so the lb group is destroyed
-while no app has a route.
+from ROUTE_SOURCES whenever a sync finds the routes changed, so they never
+drift from what OFE knows about. A URL map needs a backend service, so the
+lb group is destroyed while no app has a route.
 
 Publishing another app: create its backend service with
 community/modules/network/iap-backend-service in the app's own blueprint
 (the app verifies IAP's signed header, as the desktop broker does), add a
-route source below, and call sync_project() after the app is deployed and
-before it is destroyed (as clusterinfo does for desktops).
+route source below, and call sync_project() after the app is deployed, and
+with only_remove=True before it is redeployed or (also excluding it)
+destroyed, as clusterinfo does for desktops.
 """
 
 import fcntl
@@ -40,7 +41,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from django.template import engines as template_engines
+import yaml
 from django.urls import reverse
 
 from website.settings import SITE_NAME
@@ -49,7 +50,6 @@ from . import utils
 from ..models import Cluster, IAPGateway
 
 logger = logging.getLogger(__name__)
-
 
 
 @dataclass(frozen=True)
@@ -170,19 +170,25 @@ def _recently_started(credentials, instance_link, seconds):
     return datetime.now(timezone.utc) - started < timedelta(seconds=seconds)
 
 
-def sync_project(project_id, exclude=None):
+class GatewayNotReady(RuntimeError):
+    """The gateway may still route to backend services that are about to be
+    deleted, and is not ready to stop: the message says what to do."""
+
+
+def sync_project(project_id, exclude=None, only_remove=False):
     """Bring the project's gateway, if it has one, in line with its apps.
 
-    Call after an app's routes change, and with exclude=<its record> before
-    destroying its backend services: a URL map that still names a backend
-    service stops it from being deleted. Returns False if there is no ready
-    gateway (the app is then reachable only some other way).
+    Call after an app's routes change. Before deleting an app's backend
+    services, call with only_remove=True, and exclude=<its record> if the
+    whole app is going, and let errors propagate: a URL map that still names
+    a backend service stops it from being deleted. Returns False if there is
+    no ready gateway (the app is then reachable only some other way).
     """
-    gateway = IAPGateway.for_project(project_id)
+    gateway = IAPGateway.in_project(project_id)
     if gateway is None:
         return False
-    IAPGatewayInfo(gateway).sync(exclude=exclude)
-    return True
+    return IAPGatewayInfo(gateway).sync(exclude=exclude,
+                                        only_remove=only_remove)
 
 
 def get_log_file(gateway) -> Path:
@@ -194,55 +200,162 @@ def _base_dir(gateway) -> Path:
     return utils.load_config()["baseDir"] / "iap_gateways" / f"gateway_{gateway.id}"
 
 
+def _deployment_name(gateway) -> str:
+    return f"ofe-iap-{gateway.id}"
+
+
+_BLUEPRINT = "gateway.yaml"
+_CERTIFICATE = "certificate"
+_LB = "lb"
+
+
+def blueprint(gateway, routes) -> dict:
+    """The gateway's Cluster Toolkit blueprint, its load balancer routing
+    routes ([{host, backend_service}]).
+
+    Each group has its own state: one prefix for the whole blueprint would
+    put both groups' state in one object. The certificate is created once
+    and kept, as it is authorised by a DNS record, which would change if the
+    authorisation were recreated. The load balancer is deployed whenever the
+    routes change, and destroyed while there are none: a URL map needs at
+    least one backend service.
+    """
+    name = _deployment_name(gateway)
+    project_id = gateway.project_id
+    bucket = utils.get_terraform_state_bucket()
+    prefix = utils.terraform_state_prefix("iap_gateway", gateway.id)
+
+    def backend(group):
+        return {"type": "gcs",
+                "configuration": {"bucket": bucket, "prefix": f"{prefix}/{group}"}}
+
+    return {
+        "blueprint_name": name,
+        "vars": {
+            "project_id": project_id,
+            "deployment_name": name,
+            "labels": {"created_by": SITE_NAME},
+        },
+        "deployment_groups": [{
+            "group": _CERTIFICATE,
+            "terraform_backend": backend(_CERTIFICATE),
+            "modules": [{
+                "id": "gateway_certificate",
+                "source": "community/modules/network/managed-certificate",
+                "outputs": ["dns_records"],
+                "settings": {"name": name, "domains": [f"*.{gateway.domain}"]},
+            }],
+        }, {
+            "group": _LB,
+            "terraform_backend": backend(_LB),
+            "modules": [{
+                "id": "gateway_lb",
+                "source": "community/modules/network/ext-app-lb",
+                "settings": {
+                    "name": name,
+                    "address": gateway.address,
+                    # managed-certificate's certificate_map. Not
+                    # $(gateway_certificate.certificate_map): `gcluster
+                    # create -w` clears the outputs one group passes the
+                    # next, so `deploy --only lb` could not read it.
+                    "certificate_map": (
+                        f"projects/{project_id}/locations/global/"
+                        f"certificateMaps/{name}"
+                    ),
+                    "routes": _route_keys(routes),
+                },
+            }],
+        }],
+    }
+
+
+def _route_keys(routes):
+    """Routes as the load balancer has them: [{host, backend_service}], in
+    host order, so two sets of routes compare equal when it would route the
+    same."""
+    return sorted(
+        ({"host": r["host"], "backend_service": r["backend_service"]}
+         for r in routes),
+        key=lambda r: r["host"],
+    )
+
+
 class IAPGatewayInfo:
-    """Deploys, updates and destroys one IAPGateway."""
+    """Deploys, updates and destroys one IAPGateway.
+
+    status says what OFE is doing with it, cloud_state whether its resources
+    may exist (as for clusters), and deployed_routes what its load balancer
+    may route to.
+    """
 
     def __init__(self, gateway):
         self.gateway = gateway
         self.gateway_dir = _base_dir(gateway)
-        self.deployment_name = f"ofe-iap-{gateway.id}"
+        self.deployment_name = _deployment_name(gateway)
 
     # ------------------------------------------------------------ lifecycle
 
     def deploy(self):
         """Create the certificate, then route any existing apps."""
-        self._set_status("c")
-        try:
-            with self._locked():
-                self._render(exclude=None)
-                self._gcluster("deploy", "certificate")
+        with self._locked():
+            deploying = False
+            try:
+                self._set_status("c")
+                # Only the certificate is deployed here: the load balancer
+                # is rendered as it is.
+                self._render(self.gateway.deployed_routes)
+                deploying = True
+                self._gcluster("deploy", _CERTIFICATE)
+                self._set_cloud_state("m")
                 self._record_certificate_dns()
-            self._set_status("r")
-            self.sync()
-        except Exception:
-            self._set_status("e")
-            raise
+                self._set_status("r")
+            except Exception:
+                if deploying and self.gateway.cloud_state != "m":
+                    # A failed deploy may still have created resources.
+                    self._set_cloud_state("um")
+                self._set_status("e")
+                raise
+        self.sync()
 
-    def sync(self, exclude=None):
+    def sync(self, exclude=None, only_remove=False):
         """Bring the load balancer's routes in line with the database.
+        Returns whether the gateway is ready, so routes to the apps.
 
         exclude: a record whose routes to leave out (see sync_project).
+        only_remove: add no route the load balancer does not have already,
+        as before an app's deploy, whose new backend services do not exist
+        yet.
         """
-        if self.gateway.status not in ("r", "u"):
-            logger.info("IAP gateway %s is not ready; not syncing", self.gateway)
-            return
-        self._set_status("u")
-        try:
-            with self._locked():
-                if self.routes(exclude):
-                    self._render(exclude)
-                    # Set first: a failed deploy may still create resources.
-                    self._set_load_balancer_deployed(True)
-                    self._gcluster("deploy", "lb")
-                elif self.gateway.load_balancer_deployed:
-                    # Destroyed with the deployment folder last rendered, which
-                    # still has routes: a URL map with none is invalid.
-                    self._gcluster("destroy", "lb")
-                    self._set_load_balancer_deployed(False)
+        with self._locked():
+            deployed = _route_keys(self.gateway.deployed_routes)
+            wanted = _route_keys(self.routes(exclude))
+            if only_remove:
+                wanted = [route for route in wanted if route in deployed]
+            ready = self.gateway.status in ("r", "u")
+            if wanted == deployed:
+                return ready
+            if not ready:
+                removing = [r["host"] for r in deployed if r not in wanted]
+                if removing:
+                    raise GatewayNotReady(
+                        f"{self.gateway} is "
+                        f"{self.gateway.get_status_display().lower()}, and "
+                        f"its load balancer may still route to "
+                        f"{', '.join(removing)}, whose backend services "
+                        "cannot be deleted while it does. Deploy the gateway "
+                        "again from its page, then retry."
+                    )
+                logger.info("IAP gateway %s is not ready; not routing to "
+                            "new apps", self.gateway)
+                return False
+            self._set_status("u")
+            try:
+                self._apply_routes(deployed, wanted)
+            except Exception:
+                self._set_status("e")
+                raise
             self._set_status("r")
-        except Exception:
-            self._set_status("e")
-            raise
+            return True
 
     def destroy(self):
         """Remove the load balancer and the certificate."""
@@ -251,22 +364,28 @@ class IAPGatewayInfo:
                 "Remove every app routed through this IAP gateway (listed on "
                 "its page) before destroying it."
             )
-        self._set_status("t")
-        try:
-            with self._locked():
-                if not self._deployment_dir().is_dir():
-                    # Never rendered (gcluster create failed): nothing exists.
-                    self._render(exclude=None)
-                if self.gateway.load_balancer_deployed:
-                    self._gcluster("destroy", "lb")
-                    self._set_load_balancer_deployed(False)
-                self._gcluster("destroy", "certificate")
-            self.gateway.certificate_dns_record = ""
-            self.gateway.save(update_fields=["certificate_dns_record"])
-            self._set_status("d")
-        except Exception:
-            self._set_status("e")
-            raise
+        with self._locked():
+            try:
+                self._set_status("t")
+                self._set_cloud_state("dm")
+                deployed = _route_keys(self.gateway.deployed_routes)
+                # Rendered from the database, as its deployment folder may be
+                # missing (a rebuilt server). The load balancer is destroyed
+                # with the routes it has: a URL map with none is invalid.
+                self._render(deployed)
+                if deployed:
+                    self._gcluster("destroy", _LB)
+                    self._set_deployed_routes([])
+                self._gcluster("destroy", _CERTIFICATE)
+                self.gateway.certificate_dns_record = ""
+                self.gateway.save(update_fields=["certificate_dns_record"])
+                self._set_cloud_state("xm")
+                self._set_status("d")
+            except Exception:
+                # Some resources may remain: Destroy is offered again.
+                self._set_cloud_state("um")
+                self._set_status("e")
+                raise
 
     # ------------------------------------------------------------ queries
 
@@ -351,35 +470,36 @@ class IAPGatewayInfo:
     def _deployment_dir(self):
         return self.gateway_dir / self.deployment_name
 
-    def _render(self, exclude):
-        """Write the blueprint for the current routes and `gcluster create`
-        the deployment folder from it."""
-        self.gateway_dir.mkdir(parents=True, exist_ok=True)
-        credentials = self._credentials_file()
-        credentials.write_text(self.gateway.cloud_credential.detail + "\n")
-        credentials.chmod(0o600)
-
-        template = template_engines["django"].get_template(
-            "blueprint/iap_gateway.yaml.j2"
+    def _render(self, routes):
+        """Write the blueprint, its load balancer routing routes, and
+        `gcluster create` the deployment folder from it."""
+        utils.write_credentials_file(self._credentials_file(),
+                                     self.gateway.cloud_credential.detail)
+        (self.gateway_dir / _BLUEPRINT).write_text(
+            yaml.safe_dump(blueprint(self.gateway, routes), sort_keys=False),
+            encoding="utf-8",
         )
-        blueprint = template.render(
-            {
-                "deployment_name": self.deployment_name,
-                "project_id": self.gateway.project_id,
-                "site_name": SITE_NAME,
-                "state_bucket": utils.get_terraform_state_bucket(),
-                "state_prefix": utils.terraform_state_prefix(
-                    "iap_gateway", self.gateway.id
-                ),
-                "gateway": self.gateway,
-                "routes": self.routes(exclude),
-            }
-        )
-        (self.gateway_dir / "gateway.yaml").write_text(blueprint)
         utils.run_gcluster(
-            self.gateway_dir, "create", "gateway.yaml", "-w",
-            credentials_file=credentials,
+            self.gateway_dir, "create", _BLUEPRINT, "-w",
+            credentials_file=self._credentials_file(),
         )
+
+    def _apply_routes(self, deployed, wanted):
+        """Deploy the load balancer with the wanted routes, or destroy it
+        if there are none."""
+        if wanted:
+            self._render(wanted)
+            # A failed deploy may leave the earlier routes or these.
+            self._set_deployed_routes(
+                deployed + [route for route in wanted if route not in deployed]
+            )
+            self._gcluster("deploy", _LB)
+        else:
+            # Destroyed with the routes it has: a URL map with none is
+            # invalid.
+            self._render(deployed)
+            self._gcluster("destroy", _LB)
+        self._set_deployed_routes(wanted)
 
     def _gcluster(self, command, group):
         """`gcluster deploy|destroy` one group of the deployment."""
@@ -393,12 +513,13 @@ class IAPGatewayInfo:
             logger.error("gcluster %s of %s failed for %s", command, group,
                          self.gateway, exc_info=err)
             if err.stdout:
-                logger.info("gcluster output:\n%s\n", err.stdout.decode("utf-8"))
+                logger.info("gcluster output:\n%s\n",
+                            err.stdout.decode("utf-8", errors="replace"))
             raise
 
     def _record_certificate_dns(self):
         state = utils.get_terraform_state(
-            self._deployment_dir() / "certificate",
+            self._deployment_dir() / _CERTIFICATE,
             {"GOOGLE_APPLICATION_CREDENTIALS": str(self._credentials_file())},
         )
         # The wildcard is the only domain, so there is one record.
@@ -410,18 +531,24 @@ class IAPGatewayInfo:
         self.gateway.status = status
         self.gateway.save(update_fields=["status"])
 
-    def _set_load_balancer_deployed(self, deployed):
-        self.gateway.load_balancer_deployed = deployed
-        self.gateway.save(update_fields=["load_balancer_deployed"])
+    def _set_cloud_state(self, cloud_state):
+        self.gateway.cloud_state = cloud_state
+        self.gateway.save(update_fields=["cloud_state"])
+
+    def _set_deployed_routes(self, routes):
+        self.gateway.deployed_routes = routes
+        self.gateway.save(update_fields=["deployed_routes"])
 
     @contextmanager
     def _locked(self):
-        # Clusters starting and stopping at once each sync the gateway: one
-        # render and gcluster run at a time in its folder.
+        """One render and gcluster run at a time in the gateway's folder
+        (clusters starting and stopping at once each sync it), each starting
+        from the record as the last one saved it."""
         self.gateway_dir.mkdir(parents=True, exist_ok=True)
         with (self.gateway_dir / ".lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
+                self.gateway.refresh_from_db()
                 yield
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)

@@ -150,9 +150,8 @@ class ImageBackend:
     def _create_image_dir(self):
         try:
             self.image_dir.mkdir(parents=True, exist_ok=True)
-            creds = self.image.cloud_credential.detail
-            with self.credentials_file.open("w") as fp:
-                fp.write(creds)
+            utils.write_credentials_file(self.credentials_file,
+                                         self.image.cloud_credential.detail)
         except OSError as e:
             self.update_image_status("e")
             logger.error(f"Error occurred while creating the image directory: {e}")

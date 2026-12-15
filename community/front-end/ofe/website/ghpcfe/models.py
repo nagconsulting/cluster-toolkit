@@ -959,22 +959,32 @@ class IAPGateway(CloudResource):
         default="",
         help_text="JSON of the DNS record that authorises the certificate",
     )
-    load_balancer_deployed = models.BooleanField(
-        default=False,
+    deployed_routes = models.JSONField(
+        default=list,
+        blank=True,
         help_text=(
-            "Whether the load balancer group may have resources: it is "
-            "destroyed while no app has a route."
+            "The routes ([{host, backend_service}]) the load balancer may "
+            "have, as last deployed; empty while it is destroyed, which it "
+            "is while no app has a route. After a failed deploy, both the "
+            "earlier and the attempted routes."
         ),
     )
+
+    @classmethod
+    def in_project(cls, project_id):
+        """The project's gateway unless destroyed: a project has at most
+        one."""
+        for gateway in cls.objects.exclude(status="d"):
+            if gateway.project_id == project_id:
+                return gateway
+        return None
 
     @classmethod
     def for_project(cls, project_id):
         """The project's deployed gateway, if any. "u" is a gateway mid-sync
         for another app: still usable."""
-        for gateway in cls.objects.filter(status__in=("r", "u")):
-            if gateway.project_id == project_id:
-                return gateway
-        return None
+        gateway = cls.in_project(project_id)
+        return gateway if gateway and gateway.status in ("r", "u") else None
 
     def hostname(self, name):
         return f"{name}.{self.domain}"

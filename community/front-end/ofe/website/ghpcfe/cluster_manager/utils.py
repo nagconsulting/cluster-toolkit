@@ -619,6 +619,30 @@ GCLUSTER_PATH = str(g_baseDir.parents[2] / "gcluster")
 GCLUSTER_LOG = "gcluster.log"
 
 
+def write_credentials_file(path, detail):
+    """Write a credential's service account key to path (a resource's
+    cloud_credentials), readable by the OFE user only. The mode is set as
+    the file is created, so the key is never readable by others, and reset
+    on an existing file."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fp:
+        os.fchmod(fp.fileno(), 0o600)
+        fp.write(detail.rstrip("\n") + "\n")
+
+
+def note_in_log(base_dir, message):
+    """Add an OFE message to the resource's gcluster.log in base_dir, which
+    its page shows, for a failure that happens outside gcluster."""
+    try:
+        log_file = Path(base_dir) / GCLUSTER_LOG
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        with log_file.open("a", encoding="utf-8") as log:
+            log.write(f"\nOFE: {message}\n")
+    except OSError:
+        logger.warning("Could not write to the gcluster.log in %s", base_dir,
+                       exc_info=True)
+
+
 # gcluster deploys and destroys with `terraform plan` then `apply`. Its
 # plan always passes -lock-timeout=0s (terraform-exec's default), which wins
 # over anything in TF_CLI_ARGS_plan, so a held lock fails the plan at once.

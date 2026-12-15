@@ -68,9 +68,8 @@ def create_vpc(vpc: VirtualNetwork) -> None:
     the cloud until start_vpc."""
     base_dir = _base_dir(vpc)
     base_dir.mkdir(parents=True, exist_ok=True)
-    with open(_credentials_file(vpc), "w", encoding="utf-8") as fp:
-        fp.write(vpc.cloud_credential.detail)
-        fp.write("\n")
+    utils.write_credentials_file(_credentials_file(vpc),
+                                 vpc.cloud_credential.detail)
 
 
 class VPCDeploymentError(RuntimeError):
@@ -221,13 +220,7 @@ def _note_error(vpc: VirtualNetwork, message: str) -> VPCDeploymentError:
     """Log message, add it to the network's gcluster.log (shown on its
     page) and return the error to raise."""
     logger.error(message)
-    try:
-        log_file = get_log_file(vpc)
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        with log_file.open("a", encoding="utf-8") as log:
-            log.write(f"\nOFE: {message}\n")
-    except OSError:
-        pass
+    utils.note_in_log(_base_dir(vpc), message)
     return VPCDeploymentError(message)
 
 

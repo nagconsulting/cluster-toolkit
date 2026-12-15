@@ -82,9 +82,8 @@ def create_filesystem(fs: Filesystem) -> None:
         target_dir.mkdir(parents=True)
 
     # Create creds file
-    with _get_credentials_file(fs).open("w") as fp:
-        fp.write(fs.cloud_credential.detail)
-        fp.write("\n")
+    utils.write_credentials_file(_get_credentials_file(fs),
+                                 fs.cloud_credential.detail)
 
     # Convert to our native type
     fs_impl = FilesystemImpl(fs.impl_type)
